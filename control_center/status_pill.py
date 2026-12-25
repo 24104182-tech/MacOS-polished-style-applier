@@ -32,7 +32,7 @@ except Exception:
 from core import CONTROL_CENTER_SOCKET_PATH, PROJECT_ROOT, RUNTIME_DIR
 from core.config_manager import ConfigManager
 from core.panel_sync import broadcast_panel_visibility, send_socket_cmd
-from core.process_manager import is_running, remove_pid, write_pid
+from core.process_manager import is_running, remove_pid, spawn_detached, write_pid
 from dynamic_island.audio_monitor import AudioMonitor, AudioStats
 from dynamic_island.battery_monitor import BatteryMonitor, BatteryStats
 from dynamic_island.bluetooth_monitor import BluetoothMonitor, BluetoothStats
@@ -423,8 +423,8 @@ class TopRightStatusPill(Gtk.Window):
         menu = Gtk.Menu()
         for label, cb in (
             ("Open Control Center", self._toggle_control_center),
-            ("KaliOS Settings…", lambda: subprocess.Popen([sys.executable, "-m", "settings_app.main"], cwd=str(PROJECT_ROOT), start_new_session=True)),
-            ("Power Options…", lambda: subprocess.Popen(["xfce4-session-logout"], start_new_session=True)),
+            ("KaliOS Settings…", lambda: spawn_detached([sys.executable, "-m", "settings_app.main"], cwd=str(PROJECT_ROOT))),
+            ("Power Options…", lambda: spawn_detached(["xfce4-session-logout"])),
             ("Quit Status Pill", Gtk.main_quit),
         ):
             mi = Gtk.MenuItem(label=label)
@@ -438,14 +438,7 @@ class TopRightStatusPill(Gtk.Window):
             return
         env = os.environ.copy()
         env["PYTHONPATH"] = f"{PROJECT_ROOT}:{env.get('PYTHONPATH', '')}"
-        subprocess.Popen(
-            [sys.executable, "-m", "control_center.main", "--show"],
-            cwd=str(PROJECT_ROOT),
-            env=env,
-            start_new_session=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        spawn_detached([sys.executable, "-m", "control_center.main", "--show"], cwd=str(PROJECT_ROOT), env=env)
 
     def _sync_input_shape(self, x: float, y: float, w: float, h: float) -> None:
         gdk_win = self.get_window()

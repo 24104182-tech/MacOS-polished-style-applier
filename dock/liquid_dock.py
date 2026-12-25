@@ -35,7 +35,7 @@ except Exception:
 from core import PROJECT_ROOT
 from core.config_manager import ConfigManager
 from core.panel_sync import DOCK_IPC_SOCKET_PATH, broadcast_panel_visibility
-from core.process_manager import is_running, remove_pid, write_pid
+from core.process_manager import is_running, remove_pid, resolve_app_launcher_cmd, spawn_detached, write_pid
 from dynamic_island.animations import AnimationEngine, ease_out_cubic, lerp
 from dynamic_island.widgets import draw_liquid_glass_pill, rounded_rect
 
@@ -668,14 +668,10 @@ class LiquidGlassDock(Gtk.Window):
                     except Exception:
                         pass
         try:
-            if item.is_special == "settings":
-                subprocess.Popen(
-                    [sys.executable, "-m", "settings_app.main"],
-                    cwd=str(PROJECT_ROOT),
-                    start_new_session=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
+            if item.is_special == "launchpad":
+                spawn_detached(resolve_app_launcher_cmd())
+            elif item.is_special == "settings":
+                spawn_detached([sys.executable, "-m", "settings_app.main"], cwd=str(PROJECT_ROOT))
             else:
                 parts = shlex.split(item.exec_cmd)
                 env = os.environ.copy()
@@ -686,14 +682,7 @@ class LiquidGlassDock(Gtk.Window):
                     if item.is_special in ("task_view", "control_center")
                     else (item.working_dir if item.working_dir and Path(item.working_dir).is_dir() else None)
                 )
-                subprocess.Popen(
-                    parts,
-                    cwd=cwd_target,
-                    env=env,
-                    start_new_session=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
+                spawn_detached(parts, cwd=cwd_target, env=env)
         except Exception as exc:
             logger.warning("Failed launching %s (%s): %s", item.name, item.exec_cmd, exc)
 
@@ -702,7 +691,7 @@ class LiquidGlassDock(Gtk.Window):
         for label, cb in (
             ("Open KaliOS Settings…", lambda: self._launch_item(DockItem("s", "Settings", "", "", is_special="settings"))),
             ("Show Desktop", self._toggle_show_desktop),
-            ("Restart Interface", lambda: subprocess.Popen(["bash", str(PROJECT_ROOT / "scripts" / "restart.sh")], start_new_session=True)),
+            ("Restart Interface", lambda: spawn_detached(["bash", str(PROJECT_ROOT / "scripts" / "restart.sh")])),
             ("Quit Liquid Dock", Gtk.main_quit),
         ):
             mi = Gtk.MenuItem(label=label)

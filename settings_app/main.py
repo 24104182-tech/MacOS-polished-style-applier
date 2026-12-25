@@ -27,7 +27,7 @@ from core import PROJECT_ROOT
 from core.autostart_manager import disable_autostart, enable_autostart, is_autostart_enabled
 from core.config_manager import ConfigManager
 from core.panel_sync import DOCK_IPC_SOCKET_PATH, send_socket_cmd
-from core.process_manager import send_ipc
+from core.process_manager import send_ipc, spawn_detached
 from core.system_detector import detect_system
 from core.theme_manager import (
     apply_appearance,
@@ -489,7 +489,7 @@ class KaliOSSettingsWindow(Gtk.Window):
     def _run_script(self, name: str, msg: str) -> None:
         script = PROJECT_ROOT / "scripts" / name
         if script.is_file():
-            subprocess.Popen(["bash", str(script)], start_new_session=True)
+            spawn_detached(["bash", str(script)])
             self._status_lbl.set_text(msg)
 
 

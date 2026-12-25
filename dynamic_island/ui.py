@@ -28,6 +28,7 @@ except Exception:
 from core import PROJECT_ROOT
 from core.config_manager import ConfigManager
 from core.panel_sync import broadcast_panel_visibility
+from core.process_manager import spawn_detached
 from dynamic_island.animations import (
     AnimationEngine,
     ease_in_out_cubic,
@@ -1040,16 +1041,7 @@ class DynamicIslandWindow(Gtk.Window):
         menu.popup_at_pointer(ev)
 
     def _launch_settings(self) -> None:
-        try:
-            subprocess.Popen(
-                [sys.executable, "-m", "settings_app.main"],
-                cwd=str(PROJECT_ROOT),
-                start_new_session=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except OSError as exc:
-            logger.error("Could not launch Settings app: %s", exc)
+        spawn_detached([sys.executable, "-m", "settings_app.main"], cwd=str(PROJECT_ROOT))
 
     def _quit_app(self) -> None:
         if self._on_quit:
@@ -1821,10 +1813,7 @@ class DynamicIslandWindow(Gtk.Window):
     def _launch_cmd(cmd: List[str]) -> None:
         import shutil
         if cmd and shutil.which(cmd[0]):
-            try:
-                subprocess.Popen(cmd, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except OSError as exc:
-                logger.warning("Failed launching %s: %s", cmd, exc)
+            spawn_detached(cmd)
 
     def _toggle_wifi(self) -> None:
         def _run() -> None:

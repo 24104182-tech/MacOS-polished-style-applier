@@ -105,6 +105,16 @@ class TestKaliOSCore(unittest.TestCase):
         self.assertFalse(eng.is_active("expand"))
         self.assertEqual(vals[-1], 1.0)
 
+    def test_spawn_detached_and_launcher_fallback(self) -> None:
+        import sys, time
+        from core.process_manager import resolve_app_launcher_cmd, spawn_detached
+        proc = spawn_detached([sys.executable, "-c", "pass"])
+        self.assertIsNotNone(proc)
+        time.sleep(0.25)
+        self.assertIsNotNone(proc.poll())  # reaped cleanly, zero zombie
+        cmd = resolve_app_launcher_cmd()
+        self.assertTrue(isinstance(cmd, list) and len(cmd) >= 1)
+
     def test_picom_compatibility_and_generation(self) -> None:
         caps = detect_picom_capabilities(is_vm_or_sw=False)
         self.assertTrue(caps.installed)

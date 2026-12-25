@@ -193,6 +193,44 @@ def restore_xfce_appearance(backup_file: Path) -> Tuple[bool, str]:
     return True, f"Restored {restored} XFCE settings from {backup_file.name}"
 
 
+def sync_gtk_settings_ini(
+    gtk_theme: str,
+    icon_theme: str,
+    font_family: str = "Inter",
+    font_size: int = 10,
+    cursor_theme: str = "WhiteSur-cursors",
+    decoration_layout: str = "icon,menu:minimize,maximize,close",
+) -> None:
+    """Keep GTK 3.0 and GTK 4.0 settings.ini aligned with xsettings / gsettings."""
+    import configparser
+    updates = {
+        "gtk-icon-theme-name": icon_theme,
+        "gtk-font-name": f"{font_family} {font_size}",
+        "gtk-cursor-theme-name": cursor_theme,
+        "gtk-decoration-layout": decoration_layout,
+        "gtk-application-prefer-dark-theme": "true" if "dark" in gtk_theme.lower() else "false",
+    }
+    for ver in ("gtk-3.0", "gtk-4.0"):
+        ini_path = Path.home() / ".config" / ver / "settings.ini"
+        if not ini_path.parent.is_dir():
+            continue
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.optionxform = str  # preserve case
+        if ini_path.is_file():
+            cp.read(ini_path, encoding="utf-8")
+        if "Settings" not in cp:
+            cp.add_section("Settings")
+        if ver == "gtk-3.0":
+            cp.set("Settings", "gtk-theme-name", gtk_theme)
+        for k, v in updates.items():
+            cp.set("Settings", k, v)
+        try:
+            with open(ini_path, "w", encoding="utf-8") as fh:
+                cp.write(fh, space_around_delimiters=False)
+        except OSError as exc:
+            logger.warning("Failed syncing %s: %s", ini_path, exc)
+
+
 def apply_appearance(config: Dict[str, object], create_backup: bool = True) -> Dict[str, object]:
     """Apply resolved GTK theme, icons, font, xfwm4 layout, and optional wallpaper."""
     result: Dict[str, object] = {
@@ -231,8 +269,9 @@ def apply_appearance(config: Dict[str, object], create_backup: bool = True) -> D
             _xfconf_set("xfwm4", "/general/theme", gtk_theme)
     # Windows-style 3 window controls on the right: Menu | Minimize, Maximize, Close
     _xfconf_set("xfwm4", "/general/button_layout", "O|HMC")
-    _xfconf_set("xsettings", "/Gtk/DecorationLayout", "menu:minimize,maximize,close")
+    _xfconf_set("xsettings", "/Gtk/DecorationLayout", "icon,menu:minimize,maximize,close")
     _xfconf_set("xfwm4", "/general/title_font", f"{font_family} Medium {font_size}")
+    sync_gtk_settings_ini(gtk_theme=gtk_theme, icon_theme=icon_theme, font_family=font_family, font_size=font_size)
 
     if wallpaper and Path(wallpaper).is_file():
         apply_wallpaper(Path(wallpaper))

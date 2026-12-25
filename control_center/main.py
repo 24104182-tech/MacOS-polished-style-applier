@@ -33,7 +33,7 @@ from control_center.notifications import NotificationCenter
 from control_center.wifi import WifiController
 from core import CONTROL_CENTER_SOCKET_PATH, PROJECT_ROOT
 from core.config_manager import ConfigManager
-from core.process_manager import is_running, remove_pid, write_pid
+from core.process_manager import is_running, remove_pid, resolve_app_launcher_cmd, spawn_detached, write_pid
 from dynamic_island.media_monitor import MediaMonitor
 from dynamic_island.system_monitor import SystemMonitor
 from integration.network_manager import is_airplane_mode, set_airplane_mode
@@ -323,7 +323,7 @@ class ControlCenterWindow(Gtk.Window):
         all_apps_btn = Gtk.Button(label="All apps")
         all_apps_btn.set_halign(Gtk.Align.CENTER)
         all_apps_btn.get_style_context().add_class("cc-pill-btn")
-        all_apps_btn.connect("clicked", lambda *_: self._launch_and_hide(["xfce4-popup-whiskermenu"]))
+        all_apps_btn.connect("clicked", lambda *_: self._launch_and_hide(resolve_app_launcher_cmd()))
         apps_card.pack_start(all_apps_btn, False, False, 0)
         left.pack_start(apps_card, False, False, 0)
 
@@ -922,24 +922,21 @@ class ControlCenterWindow(Gtk.Window):
         if action == "sleep":
             self.hide()
             if shutil.which("systemctl"):
-                subprocess.Popen(["systemctl", "suspend"], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                spawn_detached(["systemctl", "suspend"])
             return
         if action in ("reboot", "poweroff"):
             # Safe native XFCE confirmation dialog (never shuts down accidentally!).
             self.hide()
             if shutil.which("xfce4-session-logout"):
                 flag = "--reboot" if action == "reboot" else "--halt"
-                subprocess.Popen(["xfce4-session-logout", flag], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                spawn_detached(["xfce4-session-logout", flag])
             return
 
     def _launch_and_hide(self, cmd: List[str], cwd: Optional[str] = None) -> None:
         if not cmd or not shutil.which(cmd[0]):
             return
         self.hide()
-        try:
-            subprocess.Popen(cmd, cwd=cwd, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except OSError:
-            pass
+        spawn_detached(cmd, cwd=cwd)
 
     def _on_key(self, _w, ev) -> bool:
         if ev.keyval == Gdk.KEY_Escape:

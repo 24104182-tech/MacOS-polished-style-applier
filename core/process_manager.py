@@ -146,6 +146,46 @@ def spawn_module(name: str, module_path: str, extra_args: Optional[list[str]] = 
         return None
 
 
+def spawn_detached(
+    cmd: list[str],
+    cwd: Optional[str | Path] = None,
+    env: Optional[Dict[str, str]] = None,
+) -> Optional[subprocess.Popen[bytes]]:
+    """Launch a command detached (no shell=True) and reap it asynchronously to prevent zombies."""
+    import threading
+    if not cmd:
+        return None
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(cwd) if cwd else None,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        threading.Thread(target=proc.wait, daemon=True).start()
+        return proc
+    except OSError as exc:
+        logger.warning("Failed spawning %s: %s", cmd, exc)
+        return None
+
+
+def resolve_app_launcher_cmd() -> list[str]:
+    """Use Whisker Menu when xfce4-panel is active; fall back to standalone xfce4-appfinder."""
+    import shutil
+    panel_up = (
+        shutil.which("pgrep") is not None
+        and subprocess.run(["pgrep", "-x", "xfce4-panel"], stdout=subprocess.DEVNULL, check=False).returncode == 0
+    )
+    if panel_up and shutil.which("xfce4-popup-whiskermenu"):
+        return ["xfce4-popup-whiskermenu"]
+    if shutil.which("xfce4-appfinder"):
+        return ["xfce4-appfinder"]
+    return ["xfce4-popup-whiskermenu"]
+
+
 def send_ipc(command: Dict[str, Any], socket_path: Path = IPC_SOCKET_PATH, timeout: float = 1.5) -> Optional[Dict[str, Any]]:
     """Send a JSON command to the running Dynamic Island Unix socket."""
     if not socket_path.exists():
