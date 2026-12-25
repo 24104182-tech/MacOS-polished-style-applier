@@ -30,3 +30,9 @@ All notable changes are recorded from verified Git history and session logs.
 - Built core KaliOS-Sonoma suite, Liquid Glass Dock, Top-Right Status Pill, Ref 1 frosted Control Center, Picom v13 scoped `dual_kawase` blur + 3 working performance profiles, wallpaper-adaptive palette watcher, Shake Cursor overlay, pure-Python `evdev` 3-finger swipe daemon, Task View, and 9-tab Settings GUI.
 - Retired legacy `xfce4-panel` cleanly (backup preserved) and synchronized reveal/hide across Dynamic Island, Status Pill, and Liquid Dock.
 - Fixed `Antigravity IDE` `Path=` launcher resolution, off-screen tucked dock trigger coordinates, and async coalesced PipeWire volume slider.
+
+
+## v1.0.0-rc1 — Post-Release Phases 1–4 (2026-12-25)
+- **P1 (`66c52d5`):** Qt5/Qt6 `WhiteSur-dark`, 4 workspace names, Status Pill workspace dots, 4-finger gestures, App Exposé, Dock launch bounce, `ShortcutsCheatSheet`, Control Center accent toggle, local MPRIS2 album art.
+- **P2 (`f3b8fcc`):** Modularized top 3 UI files (`-37.1%` LOC), narrowed `except Exception` `79 → 8`, added `core/logging_config.py`, unified `core/ipc.py` (`6/6` live reload in `8.1 ms`), reconciled `135/135` config keys, `32/32` tests.
+- **P3/P4 RC1 (`release/v1.0.0-rc1`):** Verified backup, multi-state RSS benchmark (`440.2 MB` Core 6 / `320.2 MB` Python 5), recovery & security audit, built & `/tmp` sandbox-tested `releases/v1.0.0/kalios-sonoma-v1.0.0-rc1.tar.gz`, generated full UAT/UX/sign-off docs (**`95/100`**, **`CONDITIONALLY READY FOR v1.0.0`**).
