@@ -32,6 +32,8 @@ except (ImportError, ValueError):
 
 from core import PROJECT_ROOT
 from core.config_manager import ConfigManager
+from core.ipc import UnixIPCServer
+from core.logging_config import configure_logging
 from core.panel_sync import DOCK_IPC_SOCKET_PATH, broadcast_panel_visibility
 from core.process_manager import is_running, remove_pid, resolve_app_launcher_cmd, spawn_detached, write_pid
 from dock.apps import DockItem, discover_dock_items, load_icon_pixbuf
@@ -561,82 +563,32 @@ class LiquidGlassDock(Gtk.Window):
         return True
 
 
-class _DockIPCServer:
+class _DockIPCServer(UnixIPCServer):
     def __init__(self, path: Path, dock: LiquidGlassDock) -> None:
-        self.path = path
         self.dock = dock
-        self._running = True
-        self._sock: Optional[socket.socket] = None
+        super().__init__(path, self._dispatch, max_bytes=2048)
 
-    def start(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.chmod(self.path.parent, 0o700)
-        except OSError:
-            pass
-        if self.path.exists():
-            try:
-                self.path.unlink()
-            except OSError:
-                pass
-        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._sock.bind(str(self.path))
-        os.chmod(self.path, 0o600)
-        self._sock.listen(4)
-        self._sock.settimeout(0.5)
-        threading.Thread(target=self._serve, daemon=True).start()
-
-    def stop(self) -> None:
-        self._running = False
-        if self._sock:
-            try:
-                self._sock.close()
-            except OSError:
-                pass
-        if self.path.exists():
-            try:
-                self.path.unlink()
-            except OSError:
-                pass
-
-    def _serve(self) -> None:
-        assert self._sock is not None
-        while self._running:
-            try:
-                conn, _ = self._sock.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            with conn:
-                try:
-                    raw = conn.recv(2048).decode("utf-8", errors="ignore").strip()
-                    cmd = json.loads(raw) if raw else {}
-                    action = str(cmd.get("action", "")).lower()
-                    if action == "sync_show":
-                        GLib.idle_add(self.dock.sync_show)
-                        resp: Dict[str, Any] = {"ok": True}
-                    elif action == "sync_hide":
-                        GLib.idle_add(self.dock.sync_hide)
-                        resp = {"ok": True}
-                    elif action == "reload":
-                        GLib.idle_add(self.dock.reload_config)
-                        resp = {"ok": True}
-                    elif action == "quit":
-                        GLib.idle_add(Gtk.main_quit)
-                        resp = {"ok": True}
-                    else:
-                        resp = {"ok": False, "error": f"unknown action: {action}"}
-                except (json.JSONDecodeError, ValueError, TypeError, OSError) as exc:
-                    resp = {"ok": False, "error": str(exc)}
-                try:
-                    conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
-                except OSError:
-                    pass
+    def _dispatch(self, action: str, _cmd: Dict[str, Any]) -> Dict[str, Any]:
+        if action == "sync_show":
+            GLib.idle_add(self.dock.sync_show)
+            return {"ok": True}
+        if action == "sync_hide":
+            GLib.idle_add(self.dock.sync_hide)
+            return {"ok": True}
+        if action == "reload":
+            GLib.idle_add(self.dock.reload_config)
+            return {"ok": True}
+        if action == "status":
+            return {"ok": True, "hidden": bool(self.dock._auto_hidden), "items": len(self.dock.items)}
+        if action == "quit":
+            GLib.idle_add(Gtk.main_quit)
+            return {"ok": True}
+        return {"ok": False, "error": f"unknown action: {action}"}
 
 
 def main() -> int:
     cfg = ConfigManager()
+    configure_logging("liquid_dock", cfg.get("system", "log_level", "INFO"))
     if not os.environ.get("DISPLAY"):
         logger.error("No DISPLAY set.")
         return 1

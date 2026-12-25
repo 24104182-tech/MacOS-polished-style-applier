@@ -31,6 +31,8 @@ except (ImportError, ValueError):
 
 from core import CONTROL_CENTER_SOCKET_PATH, PROJECT_ROOT, RUNTIME_DIR
 from core.config_manager import ConfigManager
+from core.ipc import UnixIPCServer
+from core.logging_config import configure_logging
 from core.panel_sync import broadcast_panel_visibility, send_socket_cmd
 from core.process_manager import is_running, remove_pid, spawn_detached, write_pid
 from dynamic_island.audio_monitor import AudioMonitor, AudioStats
@@ -603,85 +605,44 @@ class TopRightStatusPill(Gtk.Window):
         return True
 
 
-class _PillIPC:
+    def reload_config(self) -> None:
+        self.cfg.load()
+        self._reposition()
+        self._eval_tuck()
+        self.area.queue_draw()
+
+
+class _PillIPC(UnixIPCServer):
     def __init__(self, path: Path, win: TopRightStatusPill) -> None:
-        self.path = path
         self.win = win
-        self._running = True
-        self._sock: socket.socket | None = None
+        super().__init__(path, self._dispatch, max_bytes=1024)
 
-    def start(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        if self.path.exists():
-            try:
-                self.path.unlink()
-            except OSError:
-                pass
-        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._sock.bind(str(self.path))
-        os.chmod(self.path, 0o600)
-        self._sock.listen(4)
-        self._sock.settimeout(0.5)
-        threading.Thread(target=self._serve, daemon=True).start()
-
-    def stop(self) -> None:
-        self._running = False
-        if self._sock:
-            try:
-                self._sock.close()
-            except OSError:
-                pass
-        if self.path.exists():
-            try:
-                self.path.unlink()
-            except OSError:
-                pass
-
-    def _serve(self) -> None:
-        assert self._sock is not None
-        while self._running:
-            try:
-                conn, _ = self._sock.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            with conn:
-                try:
-                    raw = conn.recv(1024).decode("utf-8", errors="ignore").strip()
-                    cmd = json.loads(raw) if raw else {}
-                    act = str(cmd.get("action", "")).lower()
-                    if act == "sync_show":
-                        GLib.idle_add(self.win.sync_show)
-                        resp: Dict[str, Any] = {"ok": True}
-                    elif act == "sync_hide":
-                        GLib.idle_add(self.win.sync_hide)
-                        resp = {"ok": True}
-                    elif act == "reload":
-                        self.win.cfg.load()
-                        GLib.idle_add(self.win._reposition)
-                        GLib.idle_add(self.win.area.queue_draw)
-                        resp = {"ok": True}
-                    elif act == "quit":
-                        GLib.idle_add(Gtk.main_quit)
-                        resp = {"ok": True}
-                    else:
-                        resp = {"ok": False, "error": f"unknown action: {act}"}
-                except Exception as exc:
-                    resp = {"ok": False, "error": str(exc)}
-                try:
-                    conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
-                except OSError:
-                    pass
+    def _dispatch(self, act: str, _cmd: Dict[str, Any]) -> Dict[str, Any]:
+        if act == "sync_show":
+            GLib.idle_add(self.win.sync_show)
+            return {"ok": True}
+        if act == "sync_hide":
+            GLib.idle_add(self.win.sync_hide)
+            return {"ok": True}
+        if act == "reload":
+            GLib.idle_add(self.win.reload_config)
+            return {"ok": True}
+        if act == "status":
+            return {"ok": True, "tucked": bool(self.win._tucked), "ws": self.win._active_ws_idx}
+        if act == "quit":
+            GLib.idle_add(Gtk.main_quit)
+            return {"ok": True}
+        return {"ok": False, "error": f"unknown action: {act}"}
 
 
 def main() -> int:
+    cfg = ConfigManager()
+    configure_logging("status_pill", cfg.get("system", "log_level", "INFO"))
     if not os.environ.get("DISPLAY"):
         return 1
     if is_running("status_pill", exclude_self=True):
         return 0
     write_pid("status_pill")
-    cfg = ConfigManager()
     win = TopRightStatusPill(cfg)
     ipc = _PillIPC(STATUS_PILL_SOCKET_PATH, win)
     ipc.start()

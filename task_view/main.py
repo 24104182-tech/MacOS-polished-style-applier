@@ -18,84 +18,45 @@ from gi.repository import GLib, Gtk
 
 from core import TASK_VIEW_SOCKET_PATH
 from core.config_manager import ConfigManager
+from core.ipc import UnixIPCServer
+from core.logging_config import configure_logging
 from core.process_manager import is_running, remove_pid, write_pid
 from task_view.overview import TaskViewWindow
 
 
-class _TaskViewIPC:
+class _TaskViewIPC(UnixIPCServer):
     def __init__(self, path: Path, win: TaskViewWindow) -> None:
-        self.path = path
         self.win = win
-        self._running = True
-        self._sock: socket.socket | None = None
+        super().__init__(path, self._dispatch, max_bytes=2048)
 
-    def start(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.chmod(self.path.parent, 0o700)
-        except OSError:
-            pass
-        if self.path.exists():
-            self.path.unlink()
-        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._sock.bind(str(self.path))
-        os.chmod(self.path, 0o600)
-        self._sock.listen(4)
-        self._sock.settimeout(0.5)
-        threading.Thread(target=self._serve, daemon=True).start()
+    def _dispatch(self, act: str, _cmd: dict) -> dict:
+        if act == "toggle":
+            GLib.idle_add(self._toggle)
+            return {"ok": True}
+        if act == "show":
+            GLib.idle_add(self._show)
+            return {"ok": True}
+        if act == "expose":
+            GLib.idle_add(self._expose)
+            return {"ok": True}
+        if act == "hide":
+            GLib.idle_add(self.win.close_overview)
+            return {"ok": True}
+        if act == "reload":
+            GLib.idle_add(self._reload)
+            return {"ok": True}
+        if act == "status":
+            return {"ok": True, "visible": bool(self.win.get_visible())}
+        if act == "quit":
+            GLib.idle_add(Gtk.main_quit)
+            return {"ok": True}
+        return {"ok": False, "error": f"unknown action: {act}"}
 
-    def stop(self) -> None:
-        self._running = False
-        if self._sock:
-            try:
-                self._sock.close()
-            except OSError:
-                pass
-        if self.path.exists():
-            try:
-                self.path.unlink()
-            except OSError:
-                pass
-
-    def _serve(self) -> None:
-        assert self._sock is not None
-        while self._running:
-            try:
-                conn, _ = self._sock.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            with conn:
-                try:
-                    raw = conn.recv(2048).decode("utf-8", errors="ignore").strip()
-                    cmd = json.loads(raw) if raw else {}
-                    act = str(cmd.get("action", "")).lower()
-                    if act == "toggle":
-                        GLib.idle_add(self._toggle)
-                        resp = {"ok": True}
-                    elif act == "show":
-                        GLib.idle_add(self._show)
-                        resp = {"ok": True}
-                    elif act == "expose":
-                        GLib.idle_add(self._expose)
-                        resp = {"ok": True}
-                    elif act == "hide":
-                        GLib.idle_add(self.win.close_overview)
-                        resp = {"ok": True}
-                    elif act == "status":
-                        resp = {"ok": True, "visible": bool(self.win.get_visible())}
-                    elif act == "quit":
-                        GLib.idle_add(Gtk.main_quit)
-                        resp = {"ok": True}
-                    else:
-                        resp = {"ok": False, "error": f"unknown action: {act}"}
-                except Exception as exc:
-                    resp = {"ok": False, "error": str(exc)}
-                try:
-                    conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
-                except OSError:
-                    pass
+    def _reload(self) -> bool:
+        self.win.cfg.load()
+        if self.win.get_visible():
+            self.win.refresh(async_previews=True)
+        return False
 
     def _show(self) -> bool:
         self.win._app_filter = None
@@ -133,6 +94,7 @@ def main() -> int:
         return 0
     write_pid("task_view")
     cfg = ConfigManager()
+    configure_logging("task_view", cfg.get("system", "log_level", "INFO"))
     win = TaskViewWindow(cfg)
     ipc = _TaskViewIPC(TASK_VIEW_SOCKET_PATH, win)
     ipc.start()

@@ -18,8 +18,10 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk
 
-from core import IPC_SOCKET_PATH, RUNTIME_DIR
+from core import IPC_SOCKET_PATH
 from core.config_manager import ConfigManager
+from core.ipc import UnixIPCServer
+from core.logging_config import configure_logging
 from core.process_manager import is_running, remove_pid, write_pid
 from core.wallpaper_palette import WallpaperThemeWatcher
 from dynamic_island.ui import DynamicIslandWindow
@@ -27,70 +29,15 @@ from dynamic_island.ui import DynamicIslandWindow
 logger = logging.getLogger("kalios.dynamic_island")
 
 
-class IPCServer:
+class IPCServer(UnixIPCServer):
     """Lightweight local Unix domain socket server (mode 0600) for safe IPC."""
 
     def __init__(self, socket_path: Path, window: DynamicIslandWindow) -> None:
-        self.socket_path = socket_path
         self.window = window
-        self._running = True
-        self._sock: socket.socket | None = None
-        self._thread = threading.Thread(target=self._serve, daemon=True)
+        super().__init__(socket_path, self._dispatch)
 
-    def start(self) -> None:
-        self.socket_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.chmod(self.socket_path.parent, 0o700)
-        except OSError:
-            pass
-        if self.socket_path.exists():
-            try:
-                self.socket_path.unlink()
-            except OSError:
-                pass
-        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._sock.bind(str(self.socket_path))
-        os.chmod(self.socket_path, 0o600)
-        self._sock.listen(4)
-        self._sock.settimeout(0.5)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._running = False
-        if self._sock:
-            try:
-                self._sock.close()
-            except OSError:
-                pass
-        if self.socket_path.exists():
-            try:
-                self.socket_path.unlink()
-            except OSError:
-                pass
-
-    def _serve(self) -> None:
-        assert self._sock is not None
-        while self._running:
-            try:
-                conn, _ = self._sock.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            with conn:
-                try:
-                    raw = conn.recv(4096).decode("utf-8", errors="ignore").strip()
-                    cmd = json.loads(raw) if raw else {}
-                    resp = self._dispatch(cmd)
-                except Exception as exc:
-                    resp = {"ok": False, "error": str(exc)}
-                try:
-                    conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
-                except OSError:
-                    pass
-
-    def _dispatch(self, cmd: Dict[str, Any]) -> Dict[str, Any]:
-        action = str(cmd.get("action", "")).lower()
+    def _dispatch(self, action: str, cmd: Dict[str, Any]) -> Dict[str, Any]:
+        action = str(action).lower()
         if action == "status":
             return self.window.get_status()
         if action == "expand":
@@ -139,11 +86,7 @@ def main() -> int:
     args = parser.parse_args()
 
     cfg = ConfigManager(Path(args.config) if args.config else None)
-    log_level = str(cfg.get("system", "log_level", "INFO")).upper()
-    logging.basicConfig(
-        level=getattr(logging, log_level, logging.INFO),
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    )
+    configure_logging("dynamic_island", cfg.get("system", "log_level", "INFO"))
 
     if not os.environ.get("DISPLAY"):
         logger.error("No DISPLAY environment variable set. Start inside an X11/XFCE session (or Xvfb).")
