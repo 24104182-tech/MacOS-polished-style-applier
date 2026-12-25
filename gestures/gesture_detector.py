@@ -37,7 +37,7 @@ def detect_touchpad() -> TouchpadInfo:
     try:
         import evdev  # type: ignore  # noqa: F401
         info.evdev_python_installed = True
-    except Exception:
+    except ImportError:
         info.evdev_python_installed = False
 
     dev_file = Path("/proc/bus/input/devices")

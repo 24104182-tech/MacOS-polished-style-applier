@@ -26,7 +26,7 @@ from gi.repository import Gdk, GLib, Gtk
 try:
     gi.require_version("Wnck", "3.0")
     from gi.repository import Wnck  # type: ignore
-except Exception:
+except (ImportError, ValueError):
     Wnck = None
 
 from core import CONTROL_CENTER_SOCKET_PATH, PROJECT_ROOT, RUNTIME_DIR
@@ -226,8 +226,8 @@ class TopRightStatusPill(Gtk.Window):
             screen.connect("workspace-created", lambda *_: GLib.idle_add(self._sync_ws_state))
             screen.connect("workspace-destroyed", lambda *_: GLib.idle_add(self._sync_ws_state))
             GLib.timeout_add(500, lambda: (self._sync_ws_state(), self._eval_tuck(), False)[2])
-        except Exception:
-            pass
+        except (AttributeError, TypeError, GLib.Error) as exc:
+            logger.debug("Wnck unavailable in status pill: %s", exc)
 
     def _sync_ws_state(self) -> bool:
         if self._wnck_screen is None:
@@ -237,8 +237,8 @@ class TopRightStatusPill(Gtk.Window):
             active = self._wnck_screen.get_active_workspace()
             self._active_ws_idx = active.get_number() if active is not None else 0
             self.area.queue_draw()
-        except Exception:
-            pass
+        except (AttributeError, TypeError, ValueError) as exc:
+            logger.debug("Workspace state sync failed: %s", exc)
         return False
 
     def _on_active_changed(self, screen, _prev) -> None:
@@ -246,7 +246,7 @@ class TopRightStatusPill(Gtk.Window):
             for hid in self._wnck_handlers:
                 try:
                     self._wnck_active.disconnect(hid)
-                except Exception:
+                except (TypeError, AttributeError):
                     pass
         self._wnck_handlers.clear()
         self._wnck_active = screen.get_active_window()
@@ -258,8 +258,8 @@ class TopRightStatusPill(Gtk.Window):
                 self._wnck_handlers.append(
                     self._wnck_active.connect("geometry-changed", lambda *_: GLib.idle_add(self._eval_tuck))
                 )
-            except Exception:
-                pass
+            except (TypeError, AttributeError) as exc:
+                logger.debug("Wnck signal bind failed: %s", exc)
         self._eval_tuck()
 
     def _pointer_inside_pill(self) -> bool:
@@ -277,7 +277,7 @@ class TopRightStatusPill(Gtk.Window):
             if self._tucked:
                 return (wx + ww - 84) <= px <= (wx + ww) and wy <= py <= (wy + 12)
             return (wx - 4) <= px <= (wx + ww + 4) and wy <= py <= (wy + wh + 6)
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             return False
 
     def _cancel_hide_timer(self) -> None:
@@ -343,7 +343,7 @@ class TopRightStatusPill(Gtk.Window):
                         pw, _ph = self.get_size()
                         if (wx + ww) > (px + PAD_X) and wy < (py + PAD_Y + PILL_H):
                             tuck = True
-                    except Exception:
+                    except (AttributeError, TypeError, ValueError):
                         pass
         if tuck != self._tucked:
             self._tucked = tuck
@@ -440,8 +440,8 @@ class TopRightStatusPill(Gtk.Window):
                             ws = self._wnck_screen.get_workspace(ws_idx)
                             if ws is not None:
                                 ws.activate(int(time.time()))
-                        except Exception:
-                            pass
+                        except (AttributeError, TypeError, GLib.Error) as exc:
+                            logger.debug("Workspace switch failed: %s", exc)
                     return True
             self._toggle_control_center()
             return True
@@ -478,8 +478,8 @@ class TopRightStatusPill(Gtk.Window):
         self._last_input_rect = rect
         try:
             gdk_win.input_shape_combine_region(cairo.Region(cairo.RectangleInt(*rect)), 0, 0)
-        except Exception:
-            pass
+        except (AttributeError, TypeError, cairo.Error) as exc:
+            logger.debug("Status pill input mask failed: %s", exc)
 
     def _on_destroy(self, *_args) -> None:
         self._running = False

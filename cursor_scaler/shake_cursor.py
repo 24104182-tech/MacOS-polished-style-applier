@@ -103,7 +103,7 @@ class ShakeCursorOverlay(Gtk.Window):
         try:
             # Gtk.WindowType.POPUP already sets override_redirect=True in GTK 3.
             gdk_win.input_shape_combine_region(cairo.Region(), 0, 0)
-        except Exception as exc:
+        except (AttributeError, TypeError, cairo.Error) as exc:
             logger.debug("clickthrough setup failed: %s", exc)
 
     def _on_destroy(self, *_args) -> None:
@@ -117,7 +117,7 @@ class ShakeCursorOverlay(Gtk.Window):
         try:
             _screen, x, y = self._pointer.get_position()
             return int(x), int(y)
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             return None
 
     def _force_hide(self) -> None:
@@ -133,7 +133,7 @@ class ShakeCursorOverlay(Gtk.Window):
             if self._display:
                 try:
                     self._display.flush()
-                except Exception:
+                except (AttributeError, RuntimeError):
                     pass
 
     def _tick(self) -> bool:

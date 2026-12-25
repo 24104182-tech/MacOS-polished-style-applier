@@ -11,7 +11,7 @@ try:
     gi.require_version("Wnck", "3.0")
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk, Wnck  # type: ignore
-except Exception:
+except (ImportError, ValueError):
     Gtk = None
     Wnck = None
 
@@ -30,7 +30,7 @@ def _flush_gtk() -> None:
     try:
         while Gtk.events_pending():
             Gtk.main_iteration()
-    except Exception:
+    except (RuntimeError, AttributeError):
         pass
 
 
@@ -43,7 +43,7 @@ def get_screen():
             scr.force_update()
             _flush_gtk()
         return scr
-    except Exception:
+    except (RuntimeError, AttributeError, TypeError):
         return None
 
 

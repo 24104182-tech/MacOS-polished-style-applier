@@ -211,7 +211,7 @@ class TaskViewWindow(Gtk.Window):
             img = Gtk.Image.new_from_pixbuf(pb)
             pbox.pack_start(img, True, True, 0)
             pbox.show_all()
-        except Exception as exc:
+        except (GLib.Error, OSError, ValueError) as exc:
             logger.debug("Failed applying preview for %#x: %s", xid, exc)
         return False
 
@@ -228,7 +228,8 @@ class TaskViewWindow(Gtk.Window):
                 self._ws_filter = None
             else:
                 self._app_filter = None
-        except Exception:
+        except (ImportError, ValueError, AttributeError) as exc:
+            logger.debug("App Exposé active-window lookup failed: %s", exc)
             self._app_filter = None
 
     def _toggle_app_expose(self) -> None:
@@ -365,7 +366,7 @@ class TaskViewWindow(Gtk.Window):
                     pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(prev_path), card_w - 24, prev_h - 6, True)
                     img = Gtk.Image.new_from_pixbuf(pb)
                     pbox.pack_start(img, True, True, 0)
-                except Exception:
+                except (GLib.Error, OSError, ValueError):
                     pbox.pack_start(self._make_app_icon(entry, 56), True, True, 0)
             else:
                 pbox.pack_start(self._make_app_icon(entry, 56), True, True, 0)
@@ -391,7 +392,7 @@ class TaskViewWindow(Gtk.Window):
                     scaled = pb.scale_simple(size, size, GdkPixbuf.InterpType.BILINEAR)
                     if scaled is not None:
                         return Gtk.Image.new_from_pixbuf(scaled)
-        except Exception:
+        except (GLib.Error, AttributeError, TypeError, ValueError):
             pass
         img = Gtk.Image.new_from_icon_name(entry.class_name.lower() or "application-x-executable", Gtk.IconSize.DIALOG)
         img.set_pixel_size(size)

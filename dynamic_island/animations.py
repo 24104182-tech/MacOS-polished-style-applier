@@ -8,7 +8,7 @@ from typing import Callable, Dict, Optional
 
 try:
     from gi.repository import GLib  # type: ignore
-except Exception:
+except (ImportError, ValueError):
     GLib = None
 
 
