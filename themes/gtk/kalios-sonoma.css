@@ -1,0 +1,86 @@
+/* KaliOS Sonoma Edition — GTK 3.0 Dark Glassmorphism Styling */
+
+window {
+    background-color: #13151C;
+    color: #F2F5FA;
+    font-family: "Inter", "Noto Sans", sans-serif;
+}
+
+headerbar {
+    background-image: linear-gradient(to bottom, #1E212B, #171A23);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    color: #F5F7FA;
+}
+
+.kalios-sidebar {
+    background-color: #101218;
+    border-right: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.kalios-sidebar row {
+    padding: 10px 16px;
+    border-radius: 8px;
+    margin: 2px 8px;
+    color: rgba(242, 245, 250, 0.78);
+}
+
+.kalios-sidebar row:selected {
+    background-color: #0A84FF;
+    color: #FFFFFF;
+}
+
+.kalios-card {
+    background-color: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 14px;
+    padding: 16px 18px;
+}
+
+.kalios-heading {
+    font-size: 20px;
+    font-weight: 700;
+    color: #FFFFFF;
+}
+
+.kalios-muted {
+    font-size: 11px;
+    color: rgba(242, 245, 250, 0.56);
+}
+
+button {
+    border-radius: 9px;
+    padding: 6px 14px;
+    background-image: none;
+    background-color: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #F5F7FA;
+}
+
+button:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+button.suggested-action {
+    background-color: #0A84FF;
+    border-color: #0A84FF;
+    color: #FFFFFF;
+    font-weight: 600;
+}
+
+button.destructive-action {
+    background-color: rgba(255, 69, 58, 0.22);
+    border-color: rgba(255, 69, 58, 0.45);
+    color: #FF6961;
+}
+
+entry, spinbutton {
+    background-color: rgba(0, 0, 0, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    color: #F5F7FA;
+    padding: 4px 8px;
+}
+
+switch:checked {
+    background-color: #0A84FF;
+}

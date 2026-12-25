@@ -1,0 +1,38 @@
+# Python bytecode & environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+
+# Runtime state & logs
+*.log
+*.pid
+*.sock
+*.tmp
+*.swp
+*~
+
+# Backups & corrupt recovery artifacts
+*.bak
+*.corrupt
+backups/
+
+# Generated dev/QA screenshots (keep core wallpapers & icons)
+assets/images/live_*.png
+assets/images/preview_*.png
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local secrets / credentials
+.env
+*.pem
+*.key
+secrets.*

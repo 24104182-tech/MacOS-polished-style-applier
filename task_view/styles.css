@@ -1,0 +1,116 @@
+/* KaliOS Sonoma Edition — Task View Unified Glassmorphism Styles */
+
+window#kalios-task-view {
+    background-color: rgba(8, 10, 16, 0.78);
+    color: #FFFFFF;
+    font-family: "Inter", "Noto Sans", sans-serif;
+}
+
+.tv-header {
+    padding: 20px 32px 10px 32px;
+}
+
+.tv-title {
+    font-size: 22px;
+    font-weight: 700;
+    color: #FFFFFF;
+}
+
+.tv-subtitle {
+    font-size: 12px;
+    color: #A7ADBA;
+}
+
+.tv-search {
+    background-color: rgba(20, 24, 35, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 12px;
+    padding: 7px 14px;
+    color: #FFFFFF;
+    min-width: 240px;
+}
+
+.tv-desktop-strip {
+    background-color: rgba(20, 24, 35, 0.74);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 16px;
+    padding: 8px 12px;
+    margin: 6px 32px 14px 32px;
+}
+
+.tv-desktop-btn {
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 12px;
+    padding: 8px 18px;
+    color: #D4D9E4;
+    font-weight: 600;
+    transition: all 150ms ease;
+}
+
+.tv-desktop-btn:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+.tv-desktop-btn.active {
+    background-color: rgba(91, 155, 255, 0.34);
+    border-color: rgba(91, 155, 255, 0.78);
+    color: #FFFFFF;
+}
+
+.tv-card {
+    background-color: rgba(20, 24, 35, 0.82);
+    border: 1.5px solid rgba(255, 255, 255, 0.13);
+    border-radius: 18px;
+    padding: 10px;
+    transition: all 160ms ease;
+}
+
+.tv-card:hover {
+    background-color: rgba(32, 40, 62, 0.90);
+    border-color: rgba(220, 232, 255, 0.42);
+}
+
+.tv-card.selected {
+    background-color: rgba(34, 48, 82, 0.92);
+    border-color: #5B9BFF;
+}
+
+.tv-card-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #FFFFFF;
+}
+
+.tv-card-app {
+    font-size: 10px;
+    color: #A7ADBA;
+}
+
+.tv-close-btn {
+    background-color: rgba(255, 69, 58, 0.22);
+    border: 1px solid rgba(255, 69, 58, 0.40);
+    border-radius: 10px;
+    color: #FF8A82;
+    padding: 2px 7px;
+    font-size: 11px;
+    min-width: 24px;
+    min-height: 24px;
+}
+
+.tv-close-btn:hover {
+    background-color: rgba(255, 69, 58, 0.65);
+    color: #FFFFFF;
+}
+
+.tv-preview-box {
+    background-color: rgba(8, 12, 22, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+}
+
+.tv-hint {
+    font-size: 11px;
+    color: rgba(167, 173, 186, 0.78);
+    padding: 8px 32px 78px 32px;
+}

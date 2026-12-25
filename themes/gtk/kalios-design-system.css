@@ -1,0 +1,14 @@
+/* KaliOS Sonoma Edition — Unified Glassmorphic Design System Tokens
+ * Shared by Dynamic Island, Task View, Control Center, and Settings.
+ */
+
+@define-color kalios_bg #080A10;
+@define-color kalios_surface #151922;
+@define-color kalios_glass rgba(20, 24, 35, 0.82);
+@define-color kalios_text #FFFFFF;
+@define-color kalios_text_secondary #A7ADBA;
+@define-color kalios_accent #5B9BFF;
+@define-color kalios_border rgba(255, 255, 255, 0.12);
+@define-color kalios_danger #FF453A;
+@define-color kalios_success #30D158;
+@define-color kalios_warning #FF9F0A;

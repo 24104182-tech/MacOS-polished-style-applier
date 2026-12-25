@@ -1,0 +1,103 @@
+"""Ultra-lightweight pure-Python evdev 3-finger gesture daemon (~14 MB RSS, zero GTK imports).
+
+Dispatches swipe actions via lightweight subprocess calls so GTK/Wnck libraries
+are NEVER pinned inside the long-lived background listener process.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from core import PROJECT_ROOT
+from core.config_manager import ConfigManager
+from core.process_manager import is_running, remove_pid, write_pid
+from gestures.gesture_config import GestureSettings
+from gestures.gesture_detector import EvdevThreeFingerDetector, detect_touchpad
+
+logger = logging.getLogger("kalios.evdev_daemon")
+
+
+def _spawn_action(action: str) -> None:
+    env = os.environ.copy()
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{PROJECT_ROOT}:{existing}" if existing else str(PROJECT_ROOT)
+    subprocess.Popen(
+        [sys.executable, "-m", "gestures.gesture_manager", "--action", action],
+        cwd=str(PROJECT_ROOT),
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    if is_running("gesture_daemon", exclude_self=True):
+        return 0
+    cfg = ConfigManager()
+    gs = GestureSettings.from_config(cfg)
+    if not gs.enabled:
+        return 0
+    tp = detect_touchpad()
+    if not tp.detected or not tp.event_path:
+        logger.info("No touchpad detected; exiting.")
+        return 1
+
+    write_pid("gesture_daemon")
+    stop_flag = {"stop": False}
+    last_cfg_read = 0.0
+    cached_mapping = gs.mapping()
+    cached_enabled = gs.enabled
+
+    def _on_swipe(direction: str) -> None:
+        nonlocal last_cfg_read, cached_mapping, cached_enabled
+        now = time.monotonic()
+        if (now - last_cfg_read) > 5.0:
+            cfg.load()
+            fresh = GestureSettings.from_config(cfg)
+            cached_mapping = fresh.mapping()
+            cached_enabled = fresh.enabled
+            last_cfg_read = now
+        if not cached_enabled:
+            return
+        act = cached_mapping.get(direction, "none")
+        if act != "none":
+            logger.info("3-finger swipe %s -> %s", direction, act)
+            _spawn_action(act)
+
+    ratio = max(0.04, min(0.22, 0.085 / max(0.4, gs.sensitivity)))
+    detector = EvdevThreeFingerDetector(
+        event_path=tp.event_path,
+        on_swipe=_on_swipe,
+        threshold_ratio=ratio,
+        debounce_ms=gs.debounce_ms,
+    )
+    if not detector.start():
+        remove_pid("gesture_daemon")
+        return 1
+
+    def _handle(_sig, _frame) -> None:
+        stop_flag["stop"] = True
+        detector.stop()
+
+    signal.signal(signal.SIGTERM, _handle)
+    signal.signal(signal.SIGINT, _handle)
+    try:
+        while not stop_flag["stop"]:
+            time.sleep(0.5)
+    finally:
+        detector.stop()
+        remove_pid("gesture_daemon")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

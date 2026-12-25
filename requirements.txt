@@ -1,0 +1,12 @@
+# System packages preferred (install via apt on Kali Linux):
+#   python3-gi gir1.2-gtk-3.0 gir1.2-gdkpixbuf-2.0 gir1.2-wnck-3.0 gir1.2-notify-0.7
+#   python3-cairo python3-psutil python3-dbus python3-pil
+#   picom plank fonts-inter libnotify-bin xdotool x11-xserver-utils
+#   pulseaudio-utils (or pipewire-pulse / wireplumber) network-manager upower lm-sensors
+#
+# Python package reference (already provided by Debian/Kali apt packages above):
+psutil>=5.9.0
+Pillow>=10.0.0
+PyGObject>=3.42.0
+pycairo>=1.20.0
+dbus-python>=1.3.2
