@@ -1,44 +1,59 @@
-# Troubleshooting & Recovery
+# Troubleshooting Handbook
 
-## Emergency Rollback (Desktop Won't Start / Compositor Issue)
+## 1. Panels Stay Hidden or Won't Reveal Together
+- **Beginner:** Move the mouse all the way to the top-center, top-right, or bottom-center edge. All three bars reveal together.
+- **Cause:** A daemon stopped, or a peer exited without sending `sync_hide`.
+- **Diagnose:** `./scripts/process_audit.sh`
+- **Fix:** `./scripts/restart.sh` (verify all 6 core daemons report `[OK]`).
 
-Run from a terminal or TTY (`Ctrl+Alt+F3`):
-
-```bash
-bash /path/to/KaliOS-Sonoma/scripts/restore_backup.sh
-```
-
-This stops KaliOS & Picom, removes the autostart entry, restores XFCE's built-in compositor (`xfwm4 /general/use_compositing=true`), and restores your latest backed-up theme, Picom, and Plank settings.
-
-## Common Issues
-
-### 1. Dynamic Island shows solid black instead of translucent glass
-- Confirm Picom (or XFCE compositing) is running: `./scripts/diagnostics.sh`
-- Check logs: `~/.cache/kalios-sonoma/run/dynamic_island.log`
-- Switch Picom backend from `glx` to `xrender` in Settings → Effects & Picom if running inside VirtualBox/VMware.
-
-### 2. Picom fails to start or screen flickers in a VM
-- Run Picom with the safe fallback config:
+## 2. "Another composite manager is already running"
+- **Cause:** Both XFWM4 built-in compositing and Picom are active.
+- **Diagnose:** `./scripts/compositor_check.sh`
+- **Fix:**
   ```bash
-  picom --config compositor/picom-xrender.conf -b
+  xfconf-query -c xfwm4 -p /general/use_compositing -s false
+  python3 -m compositor.compatibility --profile balanced
   ```
-- KaliOS's `safe_start_picom()` automatically tries XRender fallback and restores XFWM4 compositing if both fail.
+- **Rollback:** `pkill -TERM -x picom; xfconf-query -c xfwm4 -p /general/use_compositing -s true`
 
-### 3. Plank dock doesn't appear
-- `plank` may not be installed: `sudo apt install plank`
-- Verify `dock.enabled` is `true` in Settings.
+## 3. High CPU / Sluggish Glass Effects
+- **Cause:** `premium` profile blur strength (`7`) on low-power integrated GPU.
+- **Fix:** Switch to `performance` or `balanced`:
+  ```bash
+  python3 -m compositor.compatibility --profile performance
+  ```
 
-### 4. No media controls shown
-- Media controls appear automatically when an MPRIS2-compatible player (Spotify, VLC, Firefox, MPV, Rhythmbox) is open. No `playerctl` is required — KaliOS uses D-Bus directly.
+## 4. Three-Finger Swipe Gestures Not Firing
+- **Diagnose:** `./scripts/gesture_check.sh`
+- **Common causes:**
+  - `readable: false` → Run `sudo usermod -aG input "$USER"` and log out/in once.
+  - `evdev_daemon` not running → `./scripts/start.sh`.
+  - Check live events: `tail -n 20 /run/user/1000/kalios-sonoma/gesture_daemon.log`.
+- **Fallback:** Use `Super+Tab`, `Super+D`, `Super+A`, `Ctrl+Alt+Left/Right`.
 
-### 5. Battery ETA says N/A
-- Some laptops do not expose `current_now` / `power_now` via sysfs. Ensure `upower` is running (`sudo systemctl status upower`) or ignore if running on a desktop AC system.
+## 5. App Launcher (`Launchpad` / `All apps`) Does Nothing
+- **Cause:** Legacy `xfce4-panel` is retired so `xfce4-popup-whiskermenu` has no panel host.
+- **Fix:** Already resolved in Phase 4 (`resolve_app_launcher_cmd()` launches `xfce4-appfinder`). Verify with:
+  ```bash
+  python3 -c "from core.process_manager import resolve_app_launcher_cmd; print(resolve_app_launcher_cmd())"
+  ```
 
-### 6. Malformed `settings.json`
-- KaliOS automatically backs up corrupt JSON to `settings.json.corrupt` and safely boots with defaults.
+## 6. Malformed `~/.config/kalios-sonoma/settings.json`
+- **Behavior:** `ConfigManager` automatically saves the broken file as `settings.json.corrupt` and boots with `config/default_config.json`.
+- **Fix:** Inspect `settings.json.corrupt`, or restore from a verified backup per [RESTORE.md](RESTORE.md).
 
-### 7. Inspect Logs & Diagnostics
-```bash
-./scripts/diagnostics.sh
-tail -n 50 ~/.cache/kalios-sonoma/run/dynamic_island.log
-```
+## 7. Control Center / Task View Uses Memory After Closing
+- **Expected behavior:** In on-demand mode (`preload_overlays: false`), both stay warm for `180s` (`overlay_idle_exit_s`) for instant reopen, then exit cleanly to `0 KB`.
+- **Verify:** `bash scripts/process_audit.sh` reports `[IDLE] task_view` / `[IDLE] control_center` after ~3.5 minutes hidden.
+
+## 8. Wrong Theme / Icons in GTK Apps
+- **Cause:** `~/.config/gtk-3.0/settings.ini` or `gtk-4.0/settings.ini` drifted from `xsettings`.
+- **Fix:** Re-sync via `core.theme_manager.sync_gtk_settings_ini` (see [RESTORE.md](RESTORE.md#e-theme-or-gtk-34-corruption)).
+
+## 9. Sound Slider / Volume Not Updating
+- **Diagnose:** `wpctl get-volume @DEFAULT_AUDIO_SINK@` and `pactl get-sink-volume @DEFAULT_SINK@`.
+- **Fix:** Ensure `pipewire`, `wireplumber`, and `pipewire-pulse` user services are active:
+  `systemctl --user status pipewire wireplumber pipewire-pulse --no-pager`
+
+## 10. Emergency Reset
+Run `./scripts/restore_backup.sh` from a terminal or TTY to restore a clean stock XFCE session.

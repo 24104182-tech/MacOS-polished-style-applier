@@ -41,12 +41,17 @@ python3 -m unittest discover -s tests -v                 # Run automated test su
 
 ## Documentation
 
-- [Configuration Reference](docs/CONFIGURATION.md)
+- [Docs Index](docs/README.md)
 - [Architecture Overview](docs/ARCHITECTURE.md)
 - [Installation Guide](docs/INSTALLATION.md)
-- [Customization Guide](docs/CUSTOMIZATION.md)
-- [Troubleshooting & Recovery](docs/TROUBLESHOOTING.md)
-- [Phase 1 Closure Reports](reports/phase1/closure/)
+- [Configuration Reference](docs/CONFIGURATION.md)
+- [Backup Procedures](docs/BACKUP.md)
+- [Recovery & Restore Guide](docs/RESTORE.md)
+- [Troubleshooting Handbook](docs/TROUBLESHOOTING.md)
+- [Developer Guide](docs/DEVELOPMENT.md)
+- [Changelog](docs/CHANGELOG.md)
+- [Known Issues & Limitations](docs/KNOWN_ISSUES.md)
+- [Phase 5 Closure Report](reports/phase5/PHASE5_CLOSURE_REPORT.md)
 
 ## License
 
