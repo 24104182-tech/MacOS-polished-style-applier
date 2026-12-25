@@ -18,7 +18,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk
 
-from core import IPC_SOCKET_PATH
+from core import IPC_SOCKET_PATH, RUNTIME_DIR
 from core.config_manager import ConfigManager
 from core.ipc import UnixIPCServer
 from core.logging_config import configure_logging
