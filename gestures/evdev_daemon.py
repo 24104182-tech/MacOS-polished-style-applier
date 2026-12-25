@@ -17,6 +17,7 @@ from pathlib import Path
 
 from core import PROJECT_ROOT
 from core.config_manager import ConfigManager
+from core.logging_config import configure_logging
 from core.process_manager import is_running, remove_pid, write_pid
 from gestures.gesture_config import GestureSettings
 from gestures.gesture_detector import EvdevThreeFingerDetector, detect_touchpad
@@ -42,10 +43,10 @@ def _spawn_action(action: str) -> None:
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    cfg = ConfigManager()
+    configure_logging("evdev_daemon", cfg.get("system", "log_level", "INFO"))
     if is_running("gesture_daemon", exclude_self=True):
         return 0
-    cfg = ConfigManager()
     gs = GestureSettings.from_config(cfg)
     if not gs.enabled:
         return 0

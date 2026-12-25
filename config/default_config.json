@@ -89,6 +89,7 @@
     "zoom_enabled": true,
     "zoom_percent": 145,
     "hide_mode": "autohide",
+    "use_liquid_dock": true,
     "theme": "KaliOS-Sonoma",
     "show_pinned_only": false,
     "disable_xfce_panel": true,

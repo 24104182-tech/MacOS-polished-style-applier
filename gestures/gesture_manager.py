@@ -14,6 +14,7 @@ from typing import Dict, Optional, Tuple
 
 from core import CONTROL_CENTER_SOCKET_PATH, PROJECT_ROOT, TASK_VIEW_SOCKET_PATH
 from core.config_manager import ConfigManager
+from core.logging_config import configure_logging
 from core.panel_sync import send_socket_cmd
 from core.process_manager import spawn_module
 from gestures.gesture_config import GestureSettings
@@ -279,7 +280,7 @@ def main() -> int:
     gs = GestureSettings.from_config(cfg)
 
     if args.daemon:
-        logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+        configure_logging("gesture_manager", "INFO")
         return run_evdev_daemon()
 
     if args.status:

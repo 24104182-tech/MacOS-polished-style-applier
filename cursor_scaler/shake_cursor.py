@@ -25,6 +25,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
 from core.config_manager import ConfigManager
+from core.logging_config import configure_logging
 from core.process_manager import is_running, remove_pid, write_pid
 
 logger = logging.getLogger("kalios.cursor_scaler")
@@ -260,6 +261,7 @@ class ShakeCursorOverlay(Gtk.Window):
 
 def main() -> int:
     cfg = ConfigManager()
+    configure_logging("cursor_scaler", cfg.get("system", "log_level", "INFO"))
     if not os.environ.get("DISPLAY"):
         logger.error("No DISPLAY set.")
         return 1

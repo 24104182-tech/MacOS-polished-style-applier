@@ -26,6 +26,7 @@ from compositor.compatibility import (
 from core import PROJECT_ROOT
 from core.autostart_manager import disable_autostart, enable_autostart, is_autostart_enabled
 from core.config_manager import ConfigManager
+from core.logging_config import configure_logging
 from core.panel_sync import DOCK_IPC_SOCKET_PATH, send_socket_cmd
 from core.process_manager import send_ipc, spawn_detached
 from core.system_detector import detect_system
@@ -495,6 +496,7 @@ class KaliOSSettingsWindow(Gtk.Window):
 
 def main() -> int:
     cfg = ConfigManager()
+    configure_logging("settings", cfg.get("system", "log_level", "INFO"))
     win = KaliOSSettingsWindow(cfg)
     win.connect("destroy", Gtk.main_quit)
     win.show_all()
