@@ -11,6 +11,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -27,7 +28,7 @@ def _spawn_action(action: str) -> None:
     env = os.environ.copy()
     existing = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = f"{PROJECT_ROOT}:{existing}" if existing else str(PROJECT_ROOT)
-    subprocess.Popen(
+    proc = subprocess.Popen(
         [sys.executable, "-m", "gestures.gesture_manager", "--action", action],
         cwd=str(PROJECT_ROOT),
         env=env,
@@ -36,6 +37,8 @@ def _spawn_action(action: str) -> None:
         stdin=subprocess.DEVNULL,
         start_new_session=True,
     )
+    # Reap child asynchronously so repeated 3-finger swipes never accumulate zombie processes.
+    threading.Thread(target=proc.wait, daemon=True).start()
 
 
 def main() -> int:
