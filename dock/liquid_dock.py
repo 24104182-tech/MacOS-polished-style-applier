@@ -7,16 +7,14 @@ import logging
 import math
 import os
 import shlex
-import shutil
 import signal
 import socket
-import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass
+import warnings
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import cairo
 import gi
@@ -24,228 +22,27 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
+from gi.repository import Gdk, GLib, Gtk
 
 try:
     gi.require_version("Wnck", "3.0")
     from gi.repository import Wnck  # type: ignore
-except Exception:
+except (ImportError, ValueError):
     Wnck = None
 
 from core import PROJECT_ROOT
 from core.config_manager import ConfigManager
 from core.panel_sync import DOCK_IPC_SOCKET_PATH, broadcast_panel_visibility
 from core.process_manager import is_running, remove_pid, resolve_app_launcher_cmd, spawn_detached, write_pid
-from dynamic_island.animations import AnimationEngine, ease_out_cubic, lerp
-from dynamic_island.widgets import draw_liquid_glass_pill, rounded_rect
+from dock.apps import DockItem, discover_dock_items, load_icon_pixbuf
+from dock.renderer import render_dock
+from dynamic_island.animations import AnimationEngine, ease_out_cubic
 
 logger = logging.getLogger("kalios.liquid_dock")
 
 SHADOW_PAD_X = 24
-SHADOW_PAD_TOP = 38  # Room for magnified hover icons + tooltip pill
-SHADOW_PAD_BOT = 18  # Keeps soft drop shadow unclipped beneath floating gap
-
-
-@dataclass
-class DockItem:
-    item_id: str
-    name: str
-    exec_cmd: str
-    icon_ref: str
-    working_dir: str = ""
-    wm_hints: Tuple[str, ...] = ()
-    is_divider_before: bool = False
-    is_special: str = ""  # "launchpad", "settings", "trash"
-    pixbuf_cache: Optional[GdkPixbuf.Pixbuf] = None
-    scale: float = 1.0
-    bounce_offset: float = 0.0
-    running: bool = False
-    active: bool = False
-
-
-def _parse_desktop_file(path: Path) -> Optional[Tuple[str, str, str, str]]:
-    if not path.is_file():
-        return None
-    name = exec_cmd = icon = work_dir = ""
-    in_entry = False
-    for raw in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-        line = raw.strip()
-        if line == "[Desktop Entry]":
-            in_entry = True
-            continue
-        if line.startswith("[") and in_entry:
-            break
-        if not in_entry or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        if k == "Name" and not name:
-            name = v.strip()
-        elif k == "Exec" and not exec_cmd:
-            # Strip freedesktop field codes (%u, %U, %f, %F, etc.)
-            exec_cmd = " ".join(tok for tok in v.strip().split() if not tok.startswith("%"))
-        elif k == "Icon" and not icon:
-            icon = v.strip()
-        elif k == "Path" and not work_dir:
-            work_dir = v.strip()
-    if name and exec_cmd:
-        return name, exec_cmd, icon, work_dir
-    return None
-
-
-def _discover_dock_items() -> List[DockItem]:
-    """Build cohesive macOS dock entries from user's existing XFCE launchers + essentials."""
-    items: List[DockItem] = []
-    # 1. Launchpad (Whisker Menu / Appfinder)
-    items.append(
-        DockItem(
-            item_id="launchpad",
-            name="Launchpad",
-            exec_cmd="xfce4-popup-whiskermenu",
-            icon_ref="view-app-grid",
-            is_special="launchpad",
-        )
-    )
-    # 2. Finder (Thunar)
-    items.append(
-        DockItem(
-            item_id="finder",
-            name="Files",
-            exec_cmd="thunar",
-            icon_ref="system-file-manager",
-            wm_hints=("thunar",),
-        )
-    )
-
-    panel_dir = Path.home() / ".config" / "xfce4" / "panel"
-    preferred_order = [
-        ("launcher-5", ("mousepad",)),
-        ("launcher-6", ("firefox",)),
-        ("launcher-24", ("google-chrome", "chrome")),
-        ("launcher-25", ("youtube",)),
-        ("launcher-13", ("whatsapp",)),
-        ("launcher-15", ("antigravity",)),
-        ("launcher-23", ("antigravity ide", "code")),
-        ("launcher-26", ("chatgpt",)),
-        ("launcher-7", ("qterminal", "xfce4-terminal", "terminal")),
-    ]
-    found_any = False
-    for folder_name, hints in preferred_order:
-        ldir = panel_dir / folder_name
-        if not ldir.is_dir():
-            continue
-        desktops = sorted(ldir.glob("*.desktop"))
-        if not desktops:
-            continue
-        parsed = _parse_desktop_file(desktops[0])
-        if not parsed:
-            continue
-        name, exec_cmd, icon, work_dir = parsed
-        # Resolve relative executables (e.g. ./antigravity-ide) against desktop Path=.
-        exec_clean = exec_cmd.strip()
-        if exec_clean.startswith("./"):
-            rel_name = exec_clean[2:]
-            candidates = []
-            if work_dir:
-                candidates.append(Path(work_dir) / rel_name)
-            candidates.extend([
-                Path.home() / "Antigravity" / "Antigravity IDE" / rel_name,
-                Path.home() / "Antigravity" / rel_name,
-            ])
-            for cand in candidates:
-                if cand.exists():
-                    exec_cmd = shlex.quote(str(cand))
-                    work_dir = str(cand.parent)
-                    break
-        items.append(
-            DockItem(
-                item_id=folder_name,
-                name=name,
-                exec_cmd=exec_cmd,
-                icon_ref=icon,
-                working_dir=work_dir,
-                wm_hints=hints,
-            )
-        )
-        found_any = True
-
-    if not found_any:
-        for iid, name, cmd, icon, hints in (
-            ("terminal", "Terminal", "qterminal", "org.xfce.terminalemulator", ("qterminal", "terminal")),
-            ("firefox", "Firefox", "firefox-esr", "firefox-esr", ("firefox",)),
-            ("editor", "Notes", "mousepad", "accessories-text-editor", ("mousepad",)),
-        ):
-            items.append(DockItem(item_id=iid, name=name, exec_cmd=cmd, icon_ref=icon, wm_hints=hints))
-
-    # Divider + Task View + Control Center + Settings + Trash
-    items.append(
-        DockItem(
-            item_id="task_view",
-            name="Task View",
-            exec_cmd=f"{sys.executable} -m gestures.gesture_manager --action task-view",
-            icon_ref="view-grid",
-            is_divider_before=True,
-            is_special="task_view",
-        )
-    )
-    items.append(
-        DockItem(
-            item_id="control_center",
-            name="Control Center",
-            exec_cmd=f"{sys.executable} -m gestures.gesture_manager --action control-center",
-            icon_ref="preferences-system-network",
-            is_special="control_center",
-        )
-    )
-    items.append(
-        DockItem(
-            item_id="settings",
-            name="KaliOS Settings",
-            exec_cmd=f"{sys.executable} -m settings_app.main",
-            icon_ref="preferences-system",
-            is_special="settings",
-        )
-    )
-    items.append(
-        DockItem(
-            item_id="trash",
-            name="Trash",
-            exec_cmd="thunar trash:///",
-            icon_ref="user-trash",
-            is_special="trash",
-        )
-    )
-    return items
-
-
-def _load_icon_pixbuf(icon_ref: str, size: int = 96) -> Optional[GdkPixbuf.Pixbuf]:
-    if not icon_ref:
-        return None
-    try:
-        p = Path(icon_ref)
-        if p.is_file():
-            return GdkPixbuf.Pixbuf.new_from_file_at_scale(str(p), size, size, True)
-    except Exception:
-        pass
-    theme = Gtk.IconTheme.get_default()
-    if theme:
-        for cand in (icon_ref, icon_ref.lower(), "application-x-executable"):
-            try:
-                if theme.has_icon(cand):
-                    return theme.load_icon(cand, size, Gtk.IconLookupFlags.FORCE_SIZE)
-            except Exception:
-                continue
-    # Fallback direct search in WhiteSur
-    for sub in ("apps/scalable", "places/scalable"):
-        base = Path.home() / ".local" / "share" / "icons" / "WhiteSur" / sub
-        if base.is_dir():
-            for ext in (".svg", ".png"):
-                fp = base / f"{icon_ref}{ext}"
-                if fp.is_file():
-                    try:
-                        return GdkPixbuf.Pixbuf.new_from_file_at_scale(str(fp), size, size, True)
-                    except Exception:
-                        pass
-    return None
+SHADOW_PAD_TOP = 38
+SHADOW_PAD_BOT = 18
 
 
 class LiquidGlassDock(Gtk.Window):
@@ -257,23 +54,31 @@ class LiquidGlassDock(Gtk.Window):
     DIVIDER_W = 16.0
     PAD_X = 16.0
     DOCK_H = 62.0
-    BOTTOM_GAP = 10  # True macOS floating gap above bottom screen edge!
+    BOTTOM_GAP = 10
+
+    _IGNORED_CLASSES = frozenset({
+        "kalios-liquid-dock",
+        "kalios-dynamic-island",
+        "kalios-control-center",
+        "kalios-status-pill",
+        "kalios-task-view",
+        "kalios-top-bar",
+    })
 
     def __init__(self, config_mgr: ConfigManager) -> None:
         super().__init__(type=Gtk.WindowType.TOPLEVEL)
         self.cfg = config_mgr
-        self.items: List[DockItem] = _discover_dock_items()
+        self.items: List[DockItem] = discover_dock_items()
         for it in self.items:
-            it.pixbuf_cache = _load_icon_pixbuf(it.icon_ref, size=96)
+            it.pixbuf_cache = load_icon_pixbuf(it.icon_ref, size=96)
 
         self._hovered_idx: int = -1
         self._mouse_x: float = -999.0
         self._hovered: bool = False
-        # Default to tucked when hide_mode is "autohide" so the dock never stays open without cursor hover.
         start_hidden = str(self.cfg.get("dock", "hide_mode", "autohide")).lower() == "autohide"
         self._auto_hidden: bool = start_hidden
         self._sync_forced_show: bool = False
-        self._hide_progress: float = 1.0 if start_hidden else 0.0  # 0 = visible, 1 = tucked
+        self._hide_progress: float = 1.0 if start_hidden else 0.0
         self._hide_timer_id: Optional[int] = None
         self._last_input_rect: Optional[Tuple[int, int, int, int]] = None
         self._has_rgba = False
@@ -283,15 +88,37 @@ class LiquidGlassDock(Gtk.Window):
         self._item_rects: List[Tuple[float, float, float, float, int]] = []
         self._refresh_pending_id: Optional[int] = None
 
-        self.anim = AnimationEngine(enabled=True, speed=1.0, fps=60)
+        self.anim = AnimationEngine(
+            enabled=bool(self.cfg.get("dynamic_island", "animations_enabled", True)),
+            speed=float(self.cfg.get("dynamic_island", "animation_speed", 1.0)),
+            fps=60,
+        )
+        self._apply_dock_prefs()
         self._setup_window()
         self._setup_wnck()
         self._update_geometry()
 
+    def _apply_dock_prefs(self) -> None:
+        icon_sz = float(self.cfg.get("dock", "icon_size", 44))
+        self.BASE_ICON = max(32.0, min(64.0, icon_sz))
+        self.DOCK_H = self.BASE_ICON + 18.0
+        zoom_on = bool(self.cfg.get("dock", "zoom_enabled", True))
+        zoom_pct = float(self.cfg.get("dock", "zoom_percent", 138))
+        self.MAX_ZOOM = max(1.0, zoom_pct / 100.0) if zoom_on else 1.0
+        self.anim.enabled = bool(self.cfg.get("dynamic_island", "animations_enabled", True))
+        self.anim.speed = float(self.cfg.get("dynamic_island", "animation_speed", 1.0))
+
+    def reload_config(self) -> None:
+        """Reload dock preferences live on the GTK main thread."""
+        self.cfg.load()
+        self._apply_dock_prefs()
+        self._update_geometry()
+        self._evaluate_visibility()
+        self.area.queue_draw()
+
     def _setup_window(self) -> None:
         self.set_title("KaliOS Liquid Dock")
         self.set_role("kalios-liquid-dock")
-        import warnings
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
             self.set_wmclass("kalios-liquid-dock", "KaliOS-Liquid-Dock")
@@ -396,7 +223,7 @@ class LiquidGlassDock(Gtk.Window):
             screen.connect("window-opened", lambda *_: self._schedule_refresh_running_apps())
             screen.connect("window-closed", lambda *_: self._schedule_refresh_running_apps())
             GLib.timeout_add(450, lambda: (self._refresh_running_apps(), self._evaluate_visibility(), False)[2])
-        except Exception as exc:
+        except (AttributeError, TypeError, GLib.Error) as exc:
             logger.debug("Wnck unavailable in Liquid Dock: %s", exc)
 
     def _schedule_refresh_running_apps(self) -> None:
@@ -414,7 +241,7 @@ class LiquidGlassDock(Gtk.Window):
             for hid in self._wnck_handlers:
                 try:
                     self._wnck_active.disconnect(hid)
-                except Exception:
+                except (TypeError, AttributeError):
                     pass
         self._wnck_handlers.clear()
         self._wnck_active = screen.get_active_window()
@@ -426,8 +253,8 @@ class LiquidGlassDock(Gtk.Window):
                 self._wnck_handlers.append(
                     self._wnck_active.connect("geometry-changed", lambda *_: GLib.idle_add(self._evaluate_visibility))
                 )
-            except Exception:
-                pass
+            except (TypeError, AttributeError) as exc:
+                logger.debug("Wnck signal bind failed: %s", exc)
         self._refresh_running_apps()
         self._evaluate_visibility()
 
@@ -452,15 +279,6 @@ class LiquidGlassDock(Gtk.Window):
                         it.active = True
         self.area.queue_draw()
 
-    _IGNORED_CLASSES = frozenset({
-        "kalios-liquid-dock",
-        "kalios-dynamic-island",
-        "kalios-control-center",
-        "kalios-status-pill",
-        "kalios-task-view",
-        "kalios-top-bar",
-    })
-
     def _pointer_inside_dock(self) -> bool:
         try:
             display = Gdk.Display.get_default()
@@ -472,14 +290,14 @@ class LiquidGlassDock(Gtk.Window):
                 return False
             _, px, py = ptr.get_position()
             wx, wy = self.get_position()
-            ww, wh = self.get_size()
+            ww, _ = self.get_size()
             _, my, _, mh = self._target_monitor()
             bottom_edge = my + mh
             if self._hide_progress >= 0.9:
-                # Trigger strip sits inside the visible bottom 12px of the screen.
                 return (wx + 12) <= px <= (wx + ww - 12) and (bottom_edge - 12) <= py <= bottom_edge
             return (wx - 4) <= px <= (wx + ww + 4) and (wy + SHADOW_PAD_TOP - 28) <= py <= bottom_edge
-        except Exception:
+        except (AttributeError, TypeError, ValueError) as exc:
+            logger.debug("Pointer hit-test failed: %s", exc)
             return False
 
     def _should_auto_hide(self) -> bool:
@@ -487,9 +305,7 @@ class LiquidGlassDock(Gtk.Window):
         if hide_mode == "none":
             return False
         if hide_mode == "autohide":
-            # Pure macOS-style auto-hide: hidden unless pointer is hovering dock or synced by top panel.
             return True
-        # "intelligent" fallback mode: hide when active window is fullscreen, maximized, or overlaps dock.
         if self._wnck_screen is None:
             return False
         win = self._wnck_screen.get_active_window()
@@ -502,12 +318,12 @@ class LiquidGlassDock(Gtk.Window):
         if win.is_fullscreen() or win.is_maximized():
             return True
         try:
-            wx, wy, ww, wh = win.get_geometry()
+            _wx, wy, _ww, wh = win.get_geometry()
             _, my, _, mh = self._target_monitor()
             if (wy + wh) > (my + mh - self.DOCK_H - self.BOTTOM_GAP - 6):
                 return True
-        except Exception:
-            pass
+        except (AttributeError, TypeError, ValueError) as exc:
+            logger.debug("Dock overlap geometry check failed: %s", exc)
         return False
 
     def _evaluate_visibility(self) -> bool:
@@ -526,14 +342,7 @@ class LiquidGlassDock(Gtk.Window):
         target = 1.0 if hidden else 0.0
         if not hidden:
             self.set_keep_above(True)
-        self.anim.animate(
-            "dock_hide",
-            self._hide_progress,
-            target,
-            0.22,
-            self._on_hide_step,
-            easing=ease_out_cubic,
-        )
+        self.anim.animate("dock_hide", self._hide_progress, target, 0.22, self._on_hide_step, easing=ease_out_cubic)
 
     def _on_hide_step(self, val: float) -> None:
         self._hide_progress = max(0.0, min(1.0, val))
@@ -549,7 +358,6 @@ class LiquidGlassDock(Gtk.Window):
         self._cancel_hide_timer()
         self._sync_forced_show = True
         self._set_hidden(False)
-        # Safety net: if peer forgets sync_hide (e.g. crash/fast exit), recheck after 2.5s.
         self._hide_timer_id = GLib.timeout_add(2500, self._safety_release_sync)
 
     def _safety_release_sync(self) -> bool:
@@ -597,15 +405,14 @@ class LiquidGlassDock(Gtk.Window):
         try:
             region = cairo.Region(cairo.RectangleInt(*rect))
             gdk_win.input_shape_combine_region(region, 0, 0)
-        except Exception:
-            pass
+        except (AttributeError, TypeError, cairo.Error) as exc:
+            logger.debug("Dock input shape mask failed: %s", exc)
 
     def _on_enter(self, _w, _ev) -> bool:
         self._hovered = True
         self._cancel_hide_timer()
         if self._auto_hidden:
             self._set_hidden(False)
-        # Synchronize: show TOP panel at the exact same moment!
         broadcast_panel_visibility(True, source="liquid_dock")
         return False
 
@@ -616,7 +423,6 @@ class LiquidGlassDock(Gtk.Window):
         for it in self.items:
             it.scale = 1.0
         self.area.queue_draw()
-        # Synchronize: ask TOP panel to tuck away too (if not hovered)!
         broadcast_panel_visibility(False, source="liquid_dock")
         self._schedule_hide()
         return False
@@ -625,18 +431,17 @@ class LiquidGlassDock(Gtk.Window):
         self._mouse_x = ev.x
         best = -1
         best_dist = 1e9
-        for x, y, w, h, idx in self._item_rects:
+        for x, _y, w, _h, idx in self._item_rects:
             cx = x + w / 2.0
             d = abs(ev.x - cx)
             if d < best_dist and d <= w * 0.8:
                 best_dist = d
                 best = idx
         self._hovered_idx = best
-        # Smooth macOS wave zoom across nearby icons
         for x, _y, w, _h, idx in self._item_rects:
             cx = x + w / 2.0
             dist = abs(ev.x - cx)
-            if dist < 92.0 and not self._auto_hidden:
+            if dist < 92.0 and not self._auto_hidden and self.MAX_ZOOM > 1.0:
                 factor = math.cos((dist / 92.0) * (math.pi / 2.0))
                 self.items[idx].scale = 1.0 + (self.MAX_ZOOM - 1.0) * (factor ** 1.6)
             else:
@@ -667,7 +472,6 @@ class LiquidGlassDock(Gtk.Window):
                 item.bounce_offset = 0.0
                 self.area.queue_draw()
                 return False
-            # Decaying macOS-style vertical hop (smooth damped |sin|).
             amp = 14.0 * max(0.0, 1.0 - elapsed / 2.0)
             item.bounce_offset = -abs(math.sin(elapsed * math.pi * 2.6)) * amp
             self.area.queue_draw()
@@ -676,7 +480,6 @@ class LiquidGlassDock(Gtk.Window):
         GLib.timeout_add(24, _tick)
 
     def _launch_item(self, item: DockItem) -> None:
-        # Focus existing window if already running (for normal apps).
         if item.running and self._wnck_screen is not None and not item.is_special:
             for w in self._wnck_screen.get_windows() or []:
                 cls = (w.get_class_group_name() or "").lower()
@@ -685,8 +488,8 @@ class LiquidGlassDock(Gtk.Window):
                     try:
                         w.activate(int(time.time()))
                         return
-                    except Exception:
-                        pass
+                    except (AttributeError, TypeError, GLib.Error) as exc:
+                        logger.debug("Window activate failed for %s: %s", item.name, exc)
         if not item.running:
             self._trigger_bounce(item)
         try:
@@ -705,7 +508,7 @@ class LiquidGlassDock(Gtk.Window):
                     else (item.working_dir if item.working_dir and Path(item.working_dir).is_dir() else None)
                 )
                 spawn_detached(parts, cwd=cwd_target, env=env)
-        except Exception as exc:
+        except (OSError, ValueError) as exc:
             logger.warning("Failed launching %s (%s): %s", item.name, item.exec_cmd, exc)
 
     def _open_menu(self, ev) -> None:
@@ -727,123 +530,34 @@ class LiquidGlassDock(Gtk.Window):
             try:
                 cur = self._wnck_screen.get_showing_desktop()
                 self._wnck_screen.toggle_showing_desktop(not cur)
-            except Exception:
-                pass
-
-    # ---------------- Rendering ----------------
+            except (AttributeError, TypeError, GLib.Error) as exc:
+                logger.debug("Show desktop toggle failed: %s", exc)
 
     def _on_draw(self, _widget, cr: cairo.Context) -> bool:
         alloc = self.area.get_allocation()
-        cr.set_operator(cairo.OPERATOR_SOURCE)
-        cr.set_source_rgba(0, 0, 0, 0)
-        cr.rectangle(0, 0, alloc.width, alloc.height)
-        cr.fill()
-        cr.set_operator(cairo.OPERATOR_OVER)
-
-        self._item_rects.clear()
-        dock_w = self._compute_dock_width()
-        dock_x = (alloc.width - dock_w) / 2.0
-        dock_y = SHADOW_PAD_TOP
-
-        # Tucked state: slim glowing bottom-center Liquid Glass bar INSIDE the visible screen edge.
-        bottom_off = max(0.0, float(SHADOW_PAD_BOT - self.BOTTOM_GAP))
-        screen_bot_local = alloc.height - bottom_off
-        if self._hide_progress >= 0.92:
-            bar_w = 180.0
-            bx = (alloc.width - bar_w) / 2.0
-            by = screen_bot_local - 6.0
-            # Wide easy-hit trigger strip flush at the visible bottom edge (never blocks app controls).
-            self._sync_input_shape(max(0.0, dock_x - 16.0), max(0.0, screen_bot_local - 10.0), dock_w + 32.0, 12.0)
-            rounded_rect(cr, bx, by, bar_w, 4.5, 2.5)
-            cr.set_source_rgba(0.88, 0.94, 1.0, 0.56)
-            cr.fill()
-            return True
-
-        slide_y = lerp(0.0, self.DOCK_H + self.BOTTOM_GAP + 8.0, self._hide_progress)
-        dy = dock_y + slide_y
-
-        # Restrict input strictly to dock pill + hover icon headroom (passes clicks outside straight through!).
-        self._sync_input_shape(dock_x - 8, max(0.0, dy - 26), dock_w + 16, self.DOCK_H + 34)
-
-        tint = str(self.cfg.get("dynamic_island", "glass_tint", "#14265E"))
-        rim = str(self.cfg.get("appearance", "rim_color", "#DCE8FF"))
-        draw_liquid_glass_pill(
-            cr,
-            dock_x,
-            dy,
-            dock_w,
-            self.DOCK_H,
-            radius=22.0,
-            tint_hex=tint,
-            opacity=0.40 if self._has_rgba else 0.88,
-            rim_opacity=0.48,
-            shadow_enabled=True,
-            rim_hex=rim,
+        render_dock(
+            cr=cr,
+            alloc_w=alloc.width,
+            alloc_h=alloc.height,
+            items=self.items,
+            dock_w=self._compute_dock_width(),
+            dock_h=self.DOCK_H,
+            base_icon=self.BASE_ICON,
+            icon_gap=self.ICON_GAP,
+            divider_w=self.DIVIDER_W,
+            pad_x=self.PAD_X,
+            bottom_gap=self.BOTTOM_GAP,
+            shadow_pad_top=SHADOW_PAD_TOP,
+            shadow_pad_bot=SHADOW_PAD_BOT,
+            hide_progress=self._hide_progress,
+            hovered_idx=self._hovered_idx,
+            has_rgba=self._has_rgba,
+            tint=str(self.cfg.get("dynamic_island", "glass_tint", "#14265E")),
+            rim=str(self.cfg.get("appearance", "rim_color", "#DCE8FF")),
+            font_family=str(self.cfg.get("appearance", "font_family", "Inter")),
+            sync_input_shape=self._sync_input_shape,
+            item_rects_out=self._item_rects,
         )
-
-        # Draw icons centered horizontally with smooth zoom rising from bottom baseline.
-        cur_x = dock_x + self.PAD_X
-        base_y_bottom = dy + self.DOCK_H - 9.0
-        hovered_tooltip: Optional[Tuple[str, float, float]] = None
-
-        for idx, it in enumerate(self.items):
-            if it.is_divider_before:
-                lx = cur_x + self.DIVIDER_W / 2.0 - 3.0
-                cr.set_source_rgba(0.85, 0.92, 1.0, 0.30)
-                cr.set_line_width(1.0)
-                cr.move_to(lx, dy + 14.0)
-                cr.line_to(lx, dy + self.DOCK_H - 14.0)
-                cr.stroke()
-                cur_x += self.DIVIDER_W
-
-            sz = self.BASE_ICON * it.scale
-            cx = cur_x + self.BASE_ICON / 2.0
-            ix = cx - sz / 2.0
-            iy = base_y_bottom - sz + it.bounce_offset
-            self._item_rects.append((cur_x, dy + 6.0, self.BASE_ICON, self.BASE_ICON, idx))
-
-            if it.pixbuf_cache is not None:
-                pw, ph = it.pixbuf_cache.get_width(), it.pixbuf_cache.get_height()
-                cr.save()
-                cr.translate(ix, iy)
-                cr.scale(sz / float(pw), sz / float(ph))
-                Gdk.cairo_set_source_pixbuf(cr, it.pixbuf_cache, 0, 0)
-                cr.paint()
-                cr.restore()
-            else:
-                rounded_rect(cr, ix, iy, sz, sz, sz * 0.24)
-                cr.set_source_rgba(0.36, 0.60, 1.0, 0.85)
-                cr.fill()
-
-            # Glowing active running indicator dot below icon
-            if it.running:
-                dot_y = dy + self.DOCK_H - 4.2
-                cr.new_sub_path()
-                cr.arc(cx, dot_y, 2.3 if it.active else 1.8, 0, 2 * math.pi)
-                cr.set_source_rgba(0.92, 0.96, 1.0, 0.98 if it.active else 0.62)
-                cr.fill()
-
-            if idx == self._hovered_idx and self._hide_progress < 0.15:
-                hovered_tooltip = (it.name, cx, iy - 10.0)
-
-            cur_x += self.BASE_ICON + (self.ICON_GAP if idx < len(self.items) - 1 else 0.0)
-
-        # Crisp frosted glass tooltip pill above hovered icon
-        if hovered_tooltip:
-            label, tcx, tby = hovered_tooltip
-            font_family = str(self.cfg.get("appearance", "font_family", "Inter"))
-            cr.select_font_face(font_family, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-            cr.set_font_size(11.0)
-            ext = cr.text_extents(label)
-            tw = ext.width + 20.0
-            th = 24.0
-            tx = max(6.0, min(alloc.width - tw - 6.0, tcx - tw / 2.0))
-            ty = max(2.0, tby - th)
-            draw_liquid_glass_pill(cr, tx, ty, tw, th, 9.0, tint_hex="#0C173B", opacity=0.72, rim_opacity=0.42, shadow_enabled=False)
-            cr.set_source_rgba(0.96, 0.98, 1.0, 0.98)
-            cr.move_to(tx + 10.0, ty + 16.0)
-            cr.show_text(label)
-
         return True
 
 
@@ -906,16 +620,14 @@ class _DockIPCServer:
                         GLib.idle_add(self.dock.sync_hide)
                         resp = {"ok": True}
                     elif action == "reload":
-                        self.dock.cfg.load()
-                        GLib.idle_add(self.dock._evaluate_visibility)
-                        GLib.idle_add(self.dock.area.queue_draw)
+                        GLib.idle_add(self.dock.reload_config)
                         resp = {"ok": True}
                     elif action == "quit":
                         GLib.idle_add(Gtk.main_quit)
                         resp = {"ok": True}
                     else:
                         resp = {"ok": False, "error": f"unknown action: {action}"}
-                except Exception as exc:
+                except (json.JSONDecodeError, ValueError, TypeError, OSError) as exc:
                     resp = {"ok": False, "error": str(exc)}
                 try:
                     conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
