@@ -77,6 +77,9 @@ class _TaskViewIPC:
                     elif act == "show":
                         GLib.idle_add(self._show)
                         resp = {"ok": True}
+                    elif act == "expose":
+                        GLib.idle_add(self._expose)
+                        resp = {"ok": True}
                     elif act == "hide":
                         GLib.idle_add(self.win.close_overview)
                         resp = {"ok": True}
@@ -95,6 +98,15 @@ class _TaskViewIPC:
                     pass
 
     def _show(self) -> bool:
+        self.win._app_filter = None
+        self.win.refresh(async_previews=False)
+        self.win.show_all()
+        self.win.present()
+        self.win._schedule_preview_refresh(self.win._refresh_gen)
+        return False
+
+    def _expose(self) -> bool:
+        self.win.set_expose_for_active()
         self.win.refresh(async_previews=False)
         self.win.show_all()
         self.win.present()
@@ -112,6 +124,7 @@ class _TaskViewIPC:
 def main() -> int:
     parser = argparse.ArgumentParser(description="KaliOS Sonoma Task View")
     parser.add_argument("--show", action="store_true", help="Show immediately on launch")
+    parser.add_argument("--expose", action="store_true", help="Open filtered to focused app (App Exposé)")
     args = parser.parse_args()
 
     if not os.environ.get("DISPLAY"):
@@ -126,7 +139,9 @@ def main() -> int:
     signal.signal(signal.SIGTERM, lambda *_: GLib.idle_add(Gtk.main_quit))
     signal.signal(signal.SIGINT, lambda *_: GLib.idle_add(Gtk.main_quit))
 
-    if args.show:
+    if args.expose:
+        win.set_expose_for_active()
+    if args.show or args.expose:
         win.refresh(async_previews=False)
         win.show_all()
         win.present()

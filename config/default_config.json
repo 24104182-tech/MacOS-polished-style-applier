@@ -126,6 +126,7 @@
   "control_center": {
     "enabled": true,
     "position": "top-right",
+    "accent_mode": "amber",
     "show_status_pill": true,
     "pill_intellihide": true,
     "pill_top_margin": 6,

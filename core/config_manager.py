@@ -78,6 +78,7 @@ CONSTRAINTS: Dict[Tuple[str, str], Tuple[str, Any]] = {
     ("task_view", "animation_speed"): ("float", (0.25, 3.0)),
     ("control_center", "enabled"): ("bool", None),
     ("control_center", "position"): ("enum", ("top-right", "bottom-right")),
+    ("control_center", "accent_mode"): ("enum", ("amber", "wallpaper")),
     ("control_center", "show_status_pill"): ("bool", None),
     ("control_center", "pill_intellihide"): ("bool", None),
     ("control_center", "pill_top_margin"): ("int", (0, 60)),

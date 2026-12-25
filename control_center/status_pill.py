@@ -114,6 +114,9 @@ class TopRightStatusPill(Gtk.Window):
         self._wnck_screen = None
         self._wnck_active = None
         self._wnck_handlers = []
+        self._ws_hit_rects: list[Tuple[float, float, float, float, int]] = []
+        self._active_ws_idx = 0
+        self._ws_count = 4
 
         self._setup_window()
         self._setup_wnck()
@@ -178,7 +181,7 @@ class TopRightStatusPill(Gtk.Window):
         self.area.queue_draw()
 
     def _pill_width(self) -> int:
-        return 344
+        return 396
 
     def _reposition(self) -> bool:
         display = Gdk.Display.get_default()
@@ -219,9 +222,24 @@ class TopRightStatusPill(Gtk.Window):
                 return
             self._wnck_screen = screen
             screen.connect("active-window-changed", self._on_active_changed)
-            GLib.timeout_add(500, lambda: (self._eval_tuck(), False)[1])
+            screen.connect("active-workspace-changed", lambda *_: GLib.idle_add(self._sync_ws_state))
+            screen.connect("workspace-created", lambda *_: GLib.idle_add(self._sync_ws_state))
+            screen.connect("workspace-destroyed", lambda *_: GLib.idle_add(self._sync_ws_state))
+            GLib.timeout_add(500, lambda: (self._sync_ws_state(), self._eval_tuck(), False)[2])
         except Exception:
             pass
+
+    def _sync_ws_state(self) -> bool:
+        if self._wnck_screen is None:
+            return False
+        try:
+            self._ws_count = max(1, min(6, self._wnck_screen.get_workspace_count()))
+            active = self._wnck_screen.get_active_workspace()
+            self._active_ws_idx = active.get_number() if active is not None else 0
+            self.area.queue_draw()
+        except Exception:
+            pass
+        return False
 
     def _on_active_changed(self, screen, _prev) -> None:
         if self._wnck_active is not None:
@@ -415,6 +433,16 @@ class TopRightStatusPill(Gtk.Window):
             self._popup_menu(ev)
             return True
         if ev.button == 1:
+            for hx, hy, hw, hh, ws_idx in self._ws_hit_rects:
+                if hx <= ev.x <= hx + hw and hy <= ev.y <= hy + hh:
+                    if self._wnck_screen is not None:
+                        try:
+                            ws = self._wnck_screen.get_workspace(ws_idx)
+                            if ws is not None:
+                                ws.activate(int(time.time()))
+                        except Exception:
+                            pass
+                    return True
             self._toggle_control_center()
             return True
         return False
@@ -543,6 +571,19 @@ class TopRightStatusPill(Gtk.Window):
             be = cr.text_extents(btxt)
             cr.move_to(lx, cy + be.height / 2.0 - 0.5)
             cr.show_text(btxt)
+            lx += be.x_advance + 10.0
+
+        # Compact clickable workspace dots (1..N)
+        self._ws_hit_rects.clear()
+        dot_gap = 10.0
+        for wi in range(self._ws_count):
+            dx = lx + wi * dot_gap + 4.0
+            active = wi == self._active_ws_idx
+            cr.new_sub_path()
+            cr.arc(dx, cy, 3.2 if active else 2.2, 0, 6.283)
+            cr.set_source_rgba(0.96, 0.64, 0.30, 0.98) if active else cr.set_source_rgba(1.0, 1.0, 1.0, 0.34)
+            cr.fill()
+            self._ws_hit_rects.append((dx - 5.0, cy - 10.0, 10.0, 20.0, wi))
 
         # Right side: Power glyph, Control Center toggles glyph, Clock
         rx = px + pw - 13.0

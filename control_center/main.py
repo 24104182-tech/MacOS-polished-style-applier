@@ -221,6 +221,9 @@ class ControlCenterWindow(Gtk.Window):
         if css_path.is_file():
             css.load_from_path(str(css_path))
         Gtk.StyleContext.add_provider_for_screen(screen, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self._accent_css = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_screen(screen, self._accent_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        self._apply_accent_css()
 
         self.connect("key-press-event", self._on_key)
         self.connect("focus-out-event", self._on_focus_out)
@@ -286,6 +289,20 @@ class ControlCenterWindow(Gtk.Window):
         close_btn.get_style_context().add_class("small")
         close_btn.connect("clicked", lambda *_: self.hide())
         topbar.pack_end(close_btn, False, False, 0)
+
+        help_btn = Gtk.Button(label="?")
+        help_btn.set_tooltip_text("Shortcuts & Gestures Cheat-Sheet")
+        help_btn.get_style_context().add_class("cc-pill-btn")
+        help_btn.get_style_context().add_class("small")
+        help_btn.connect("clicked", lambda *_: self._launch_and_hide([sys.executable, "-m", "settings_app.shortcuts_dialog"], cwd=str(PROJECT_ROOT)))
+        topbar.pack_end(help_btn, False, False, 0)
+
+        acc_btn = Gtk.Button(label="◐")
+        acc_btn.set_tooltip_text("Toggle accent: Amber / Follow Wallpaper")
+        acc_btn.get_style_context().add_class("cc-pill-btn")
+        acc_btn.get_style_context().add_class("small")
+        acc_btn.connect("clicked", self._toggle_accent_mode)
+        topbar.pack_end(acc_btn, False, False, 0)
         root.pack_start(topbar, False, False, 0)
 
         # 2. Two-Column Dashboard Grid
@@ -330,13 +347,14 @@ class ControlCenterWindow(Gtk.Window):
         # Media Player Card (MPRIS2)
         media_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         media_card.get_style_context().add_class("cc-panel")
-        art = Gtk.Box()
-        art.get_style_context().add_class("cc-media-art")
-        art.set_valign(Gtk.Align.CENTER)
+        self._media_art_box = Gtk.Box()
+        self._media_art_box.get_style_context().add_class("cc-media-art")
+        self._media_art_box.set_valign(Gtk.Align.CENTER)
+        self._last_art_url = ""
         note = Gtk.Label(label="♪")
         note.set_markup("<span size='x-large' foreground='#FFFFFF'>♪</span>")
-        art.pack_start(note, True, True, 0)
-        media_card.pack_start(art, False, False, 0)
+        self._media_art_box.pack_start(note, True, True, 0)
+        media_card.pack_start(self._media_art_box, False, False, 0)
 
         m_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self._media_player_lbl = Gtk.Label(label="MEDIA", xalign=0.0)
@@ -615,10 +633,12 @@ class ControlCenterWindow(Gtk.Window):
             self._media_player_lbl.set_text(med.player_name.upper())
             self._media_title_lbl.set_text(med.title or "Unknown Title")
             self._media_artist_lbl.set_text(med.artist or med.status)
+            self._update_media_art(med.art_url)
         else:
             self._media_player_lbl.set_text("MEDIA")
             self._media_title_lbl.set_text("Nothing playing")
             self._media_artist_lbl.set_text("MPRIS2 ready")
+            self._update_media_art("")
 
         self._updating_sliders = True
         self._vol_scale.set_value(0 if aud.muted else min(100, aud.volume_percent))
@@ -937,6 +957,55 @@ class ControlCenterWindow(Gtk.Window):
             return
         self.hide()
         spawn_detached(cmd, cwd=cwd)
+
+    def _apply_accent_css(self) -> None:
+        mode = str(self.cfg.get("control_center", "accent_mode", "amber")).lower()
+        if mode == "wallpaper":
+            acc = str(self.cfg.get("appearance", "accent_color", "#5B9BFF"))
+            fg = "#FFFFFF"
+        else:
+            acc = "#F5A14B"
+            fg = "#1A140D"
+        css_txt = (
+            f".cc-orb.active {{ background-color: {acc}; color: {fg}; }}\n"
+            f".cc-orb.active image {{ color: {fg}; }}\n"
+            f".cc-pill-btn.active {{ background-color: {acc}; color: {fg}; }}\n"
+            f"scale.cc-slider highlight {{ background-color: {acc}; }}\n"
+        )
+        try:
+            self._accent_css.load_from_data(css_txt.encode("utf-8"))
+        except Exception:
+            pass
+
+    def _toggle_accent_mode(self, *_args) -> None:
+        cur = str(self.cfg.get("control_center", "accent_mode", "amber")).lower()
+        nxt = "wallpaper" if cur == "amber" else "amber"
+        self.cfg.set("control_center", "accent_mode", nxt, autosave=True)
+        self._apply_accent_css()
+
+    def _update_media_art(self, art_url: str) -> None:
+        """Render strictly local file:// MPRIS album art; never perform remote HTTP fetches."""
+        if art_url == self._last_art_url:
+            return
+        self._last_art_url = art_url
+        for ch in self._media_art_box.get_children():
+            self._media_art_box.remove(ch)
+        loaded = False
+        if art_url and art_url.startswith("file://"):
+            from urllib.parse import unquote
+            fp = Path(unquote(art_url[7:]))
+            if fp.is_file():
+                try:
+                    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(fp), 44, 44, True)
+                    self._media_art_box.pack_start(Gtk.Image.new_from_pixbuf(pb), True, True, 0)
+                    loaded = True
+                except Exception:
+                    loaded = False
+        if not loaded:
+            note = Gtk.Label(label="♪")
+            note.set_markup("<span size='x-large' foreground='#FFFFFF'>♪</span>")
+            self._media_art_box.pack_start(note, True, True, 0)
+        self._media_art_box.show_all()
 
     def _on_key(self, _w, ev) -> bool:
         if ev.keyval == Gdk.KEY_Escape:

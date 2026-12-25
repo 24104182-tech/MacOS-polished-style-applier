@@ -20,6 +20,12 @@ class TestGestures(unittest.TestCase):
         self.assertIsInstance(tp.detected, bool)
         self.assertIn(tp.recommended_backend, ("touchegg", "libinput-gestures", "evdev", "shortcuts"))
 
+    def test_four_finger_callback_supported(self) -> None:
+        from gestures.gesture_detector import EvdevThreeFingerDetector
+        seen4 = []
+        det = EvdevThreeFingerDetector("/dev/null", lambda _d: None, on_swipe_4=seen4.append)
+        self.assertIsNotNone(det.on_swipe_4)
+
     def test_gesture_config_generation(self) -> None:
         gs = GestureSettings()
         self.assertEqual(gs.mapping()["down"], "show-desktop")

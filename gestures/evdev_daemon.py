@@ -76,10 +76,25 @@ def main() -> int:
             logger.info("3-finger swipe %s -> %s", direction, act)
             _spawn_action(act)
 
+    def _on_swipe_4(direction: str) -> None:
+        if not cached_enabled:
+            return
+        four_map = {
+            "up": "task-view",
+            "down": "app-expose",
+            "left": "next-desktop",
+            "right": "prev-desktop",
+        }
+        act = four_map.get(direction, "none")
+        if act != "none":
+            logger.info("4-finger swipe %s -> %s", direction, act)
+            _spawn_action(act)
+
     ratio = max(0.04, min(0.22, 0.085 / max(0.4, gs.sensitivity)))
     detector = EvdevThreeFingerDetector(
         event_path=tp.event_path,
         on_swipe=_on_swipe,
+        on_swipe_4=_on_swipe_4,
         threshold_ratio=ratio,
         debounce_ms=gs.debounce_ms,
     )

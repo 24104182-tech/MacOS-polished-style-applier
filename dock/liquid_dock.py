@@ -58,6 +58,7 @@ class DockItem:
     is_special: str = ""  # "launchpad", "settings", "trash"
     pixbuf_cache: Optional[GdkPixbuf.Pixbuf] = None
     scale: float = 1.0
+    bounce_offset: float = 0.0
     running: bool = False
     active: bool = False
 
@@ -655,6 +656,25 @@ class LiquidGlassDock(Gtk.Window):
                 return True
         return False
 
+    def _trigger_bounce(self, item: DockItem) -> None:
+        if not bool(self.cfg.get("dynamic_island", "animations_enabled", True)):
+            return
+        start_ts = time.monotonic()
+
+        def _tick() -> bool:
+            elapsed = time.monotonic() - start_ts
+            if elapsed >= 2.0 or (elapsed >= 0.45 and item.running):
+                item.bounce_offset = 0.0
+                self.area.queue_draw()
+                return False
+            # Decaying macOS-style vertical hop (smooth damped |sin|).
+            amp = 14.0 * max(0.0, 1.0 - elapsed / 2.0)
+            item.bounce_offset = -abs(math.sin(elapsed * math.pi * 2.6)) * amp
+            self.area.queue_draw()
+            return True
+
+        GLib.timeout_add(24, _tick)
+
     def _launch_item(self, item: DockItem) -> None:
         # Focus existing window if already running (for normal apps).
         if item.running and self._wnck_screen is not None and not item.is_special:
@@ -667,6 +687,8 @@ class LiquidGlassDock(Gtk.Window):
                         return
                     except Exception:
                         pass
+        if not item.running:
+            self._trigger_bounce(item)
         try:
             if item.is_special == "launchpad":
                 spawn_detached(resolve_app_launcher_cmd())
@@ -777,7 +799,7 @@ class LiquidGlassDock(Gtk.Window):
             sz = self.BASE_ICON * it.scale
             cx = cur_x + self.BASE_ICON / 2.0
             ix = cx - sz / 2.0
-            iy = base_y_bottom - sz
+            iy = base_y_bottom - sz + it.bounce_offset
             self._item_rects.append((cur_x, dy + 6.0, self.BASE_ICON, self.BASE_ICON, idx))
 
             if it.pixbuf_cache is not None:

@@ -177,6 +177,16 @@ def execute_action(action: str) -> Tuple[bool, str]:
         return _switch_desktop(-1)
     if act == "control-center":
         return _open_control_center()
+    if act == "app-expose":
+        from core import TASK_VIEW_SOCKET_PATH
+        from core.panel_sync import send_socket_cmd
+        if send_socket_cmd(TASK_VIEW_SOCKET_PATH, {"action": "expose"}, timeout=0.35) is not None:
+            return True, "Task View App Exposé toggled"
+        from core.process_manager import spawn_detached
+        env = os.environ.copy()
+        env["PYTHONPATH"] = f"{PROJECT_ROOT}:{env.get('PYTHONPATH', '')}"
+        spawn_detached([sys.executable, "-m", "task_view.main", "--expose"], cwd=str(PROJECT_ROOT), env=env)
+        return True, "Task View App Exposé launched"
     if act == "none":
         return True, "Gesture disabled"
     return False, f"Unknown gesture action: {action}"
