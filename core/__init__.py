@@ -4,11 +4,22 @@ import os
 import tempfile
 from pathlib import Path
 
-from core.version import read_version
-
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 APP_NAME = "KaliOS Sonoma Edition"
-APP_VERSION = read_version()
+
+
+def _read_app_version() -> str:
+    vf = PROJECT_ROOT / "VERSION"
+    try:
+        val = vf.read_text(encoding="utf-8").strip()
+        if val:
+            return val
+    except OSError:
+        pass
+    return "0.0.0-dev"
+
+
+APP_VERSION = _read_app_version()
 CONFIG_DIR = Path.home() / ".config" / "kalios-sonoma"
 DATA_DIR = Path.home() / ".local" / "share" / "kalios-sonoma"
 CACHE_DIR = Path.home() / ".cache" / "kalios-sonoma"
