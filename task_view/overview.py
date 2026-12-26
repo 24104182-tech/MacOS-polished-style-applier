@@ -40,6 +40,7 @@ class TaskViewWindow(Gtk.Window):
         self._refresh_worker_active = False
         self._selected_idx = 0
         self._ws_filter: Optional[int] = None  # None = all desktops
+        self._app_filter: Optional[str] = None  # App Exposé class filter (None = all apps)
 
         self._setup_window()
         self._build_ui()
@@ -210,9 +211,33 @@ class TaskViewWindow(Gtk.Window):
             img = Gtk.Image.new_from_pixbuf(pb)
             pbox.pack_start(img, True, True, 0)
             pbox.show_all()
-        except Exception as exc:
+        except (GLib.Error, OSError, ValueError) as exc:
             logger.debug("Failed applying preview for %#x: %s", xid, exc)
         return False
+
+    def set_expose_for_active(self) -> None:
+        """Filter Task View to windows sharing the currently focused application's class."""
+        try:
+            gi.require_version("Wnck", "3.0")
+            from gi.repository import Wnck  # type: ignore
+            scr = Wnck.Screen.get_default()
+            win = scr.get_active_window() if scr else None
+            cls = (win.get_class_group_name() or "").strip() if win else ""
+            if cls and cls.lower() not in ("kalios-task-view", "xfdesktop"):
+                self._app_filter = cls
+                self._ws_filter = None
+            else:
+                self._app_filter = None
+        except (ImportError, ValueError, AttributeError) as exc:
+            logger.debug("App Exposé active-window lookup failed: %s", exc)
+            self._app_filter = None
+
+    def _toggle_app_expose(self) -> None:
+        if self._app_filter:
+            self._app_filter = None
+        else:
+            self.set_expose_for_active()
+        self.refresh()
 
     def _rebuild_desktops(self) -> None:
         for child in self._desktop_box.get_children():
@@ -225,10 +250,18 @@ class TaskViewWindow(Gtk.Window):
 
         all_btn = Gtk.Button(label=f"All Desktops ({len(list_windows())})")
         all_btn.get_style_context().add_class("tv-desktop-btn")
-        if self._ws_filter is None:
+        if self._ws_filter is None and not self._app_filter:
             all_btn.get_style_context().add_class("active")
         all_btn.connect("clicked", lambda *_: self._set_ws_filter(None))
         self._desktop_box.pack_start(all_btn, False, False, 0)
+
+        exp_lbl = f"Exposé: {self._app_filter}" if self._app_filter else "App Exposé"
+        exp_btn = Gtk.Button(label=exp_lbl)
+        exp_btn.get_style_context().add_class("tv-desktop-btn")
+        if self._app_filter:
+            exp_btn.get_style_context().add_class("active")
+        exp_btn.connect("clicked", lambda *_: self._toggle_app_expose())
+        self._desktop_box.pack_start(exp_btn, False, False, 0)
 
         for d in self._desktops:
             btn = Gtk.Button(label=f"{d.name} ({d.window_count})")
@@ -241,6 +274,7 @@ class TaskViewWindow(Gtk.Window):
 
     def _set_ws_filter(self, idx: Optional[int]) -> None:
         self._ws_filter = idx
+        self._app_filter = None
         self.refresh()
 
     def _on_desktop_click(self, idx: int) -> None:
@@ -256,15 +290,20 @@ class TaskViewWindow(Gtk.Window):
 
     def _apply_filter(self) -> None:
         q = (self._search.get_text() or "").strip().lower()
+        base = self._windows
+        if self._app_filter:
+            af = self._app_filter.lower()
+            base = [w for w in base if af in w.class_name.lower() or af in w.app_name.lower()]
         if not q:
-            self._filtered = list(self._windows)
+            self._filtered = list(base)
         else:
             self._filtered = [
-                w for w in self._windows
+                w for w in base
                 if q in w.title.lower() or q in w.app_name.lower() or q in w.class_name.lower()
             ]
         self._selected_idx = 0 if self._filtered else -1
-        self._subtitle.set_text(f"{len(self._filtered)} open window(s) across {len(self._desktops) or 1} desktop(s)")
+        mode_tag = f" • Exposé ({self._app_filter})" if self._app_filter else ""
+        self._subtitle.set_text(f"{len(self._filtered)} open window(s) across {len(self._desktops) or 1} desktop(s){mode_tag}")
         self._rebuild_cards()
 
     def _rebuild_cards(self) -> None:
@@ -327,7 +366,7 @@ class TaskViewWindow(Gtk.Window):
                     pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(prev_path), card_w - 24, prev_h - 6, True)
                     img = Gtk.Image.new_from_pixbuf(pb)
                     pbox.pack_start(img, True, True, 0)
-                except Exception:
+                except (GLib.Error, OSError, ValueError):
                     pbox.pack_start(self._make_app_icon(entry, 56), True, True, 0)
             else:
                 pbox.pack_start(self._make_app_icon(entry, 56), True, True, 0)
@@ -353,7 +392,7 @@ class TaskViewWindow(Gtk.Window):
                     scaled = pb.scale_simple(size, size, GdkPixbuf.InterpType.BILINEAR)
                     if scaled is not None:
                         return Gtk.Image.new_from_pixbuf(scaled)
-        except Exception:
+        except (GLib.Error, AttributeError, TypeError, ValueError):
             pass
         img = Gtk.Image.new_from_icon_name(entry.class_name.lower() or "application-x-executable", Gtk.IconSize.DIALOG)
         img.set_pixel_size(size)

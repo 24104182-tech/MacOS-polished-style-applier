@@ -23,7 +23,7 @@ from gi.repository import Gdk, GLib, Gtk
 try:
     gi.require_version("Wnck", "3.0")
     from gi.repository import Wnck  # type: ignore
-except Exception:
+except (ImportError, ValueError):
     Wnck = None
 
 from core import PROJECT_ROOT
@@ -110,7 +110,7 @@ class FloatingTopBar(Gtk.Window):
             screen = Wnck.Screen.get_default()
             if screen is not None:
                 screen.connect("active-window-changed", self._on_active_win_changed)
-        except Exception:
+        except (AttributeError, TypeError, GLib.Error):
             pass
 
     def _on_active_win_changed(self, screen, _prev) -> None:
@@ -123,7 +123,7 @@ class FloatingTopBar(Gtk.Window):
                 title = win.get_name() or name or "Desktop"
                 self._active_title = title.split(" — ")[-1].split(" - ")[-1][:36]
             self.area.queue_draw()
-        except Exception:
+        except (AttributeError, TypeError):
             pass
 
     def _reposition(self) -> None:

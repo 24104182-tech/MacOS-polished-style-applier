@@ -22,3 +22,7 @@
 - External display hot-plug / multi-monitor positioning (`HDMI-1`, `DP-1..4` disconnected on reference host).
 - Subjective browser scrolling & video playback tearing verification.
 - Disruptive Wi-Fi disconnect/reconnect and Bluetooth pairing with a real paired device.
+
+
+## Post-Release Phase 4 RC1 Update (2026-12-25)
+- See [FINAL_BUG_REGISTER.md](FINAL_BUG_REGISTER.md) and [FINAL_RELEASE_SIGNOFF.md](FINAL_RELEASE_SIGNOFF.md) for the authoritative `v1.0.0-rc1` issue register (`0` P0, `0` P1, `0` P2, `4` P3 Low) and manual sign-off checklist.

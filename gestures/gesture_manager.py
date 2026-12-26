@@ -14,6 +14,7 @@ from typing import Dict, Optional, Tuple
 
 from core import CONTROL_CENTER_SOCKET_PATH, PROJECT_ROOT, TASK_VIEW_SOCKET_PATH
 from core.config_manager import ConfigManager
+from core.logging_config import configure_logging
 from core.panel_sync import send_socket_cmd
 from core.process_manager import spawn_module
 from gestures.gesture_config import GestureSettings
@@ -177,6 +178,16 @@ def execute_action(action: str) -> Tuple[bool, str]:
         return _switch_desktop(-1)
     if act == "control-center":
         return _open_control_center()
+    if act == "app-expose":
+        from core import TASK_VIEW_SOCKET_PATH
+        from core.panel_sync import send_socket_cmd
+        if send_socket_cmd(TASK_VIEW_SOCKET_PATH, {"action": "expose"}, timeout=0.35) is not None:
+            return True, "Task View App Exposé toggled"
+        from core.process_manager import spawn_detached
+        env = os.environ.copy()
+        env["PYTHONPATH"] = f"{PROJECT_ROOT}:{env.get('PYTHONPATH', '')}"
+        spawn_detached([sys.executable, "-m", "task_view.main", "--expose"], cwd=str(PROJECT_ROOT), env=env)
+        return True, "Task View App Exposé launched"
     if act == "none":
         return True, "Gesture disabled"
     return False, f"Unknown gesture action: {action}"
@@ -269,7 +280,7 @@ def main() -> int:
     gs = GestureSettings.from_config(cfg)
 
     if args.daemon:
-        logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+        configure_logging("gesture_manager", "INFO")
         return run_evdev_daemon()
 
     if args.status:

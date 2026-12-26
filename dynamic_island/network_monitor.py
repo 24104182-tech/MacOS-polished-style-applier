@@ -141,7 +141,7 @@ class NetworkMonitor:
                 for addr in addrs:
                     if getattr(addr, "family", None) == socket.AF_INET and addr.address:
                         return addr.address
-            except Exception:
+            except (OSError, ValueError, RuntimeError):
                 pass
         if psutil is not None:
             try:
@@ -151,7 +151,7 @@ class NetworkMonitor:
                     for addr in addrs:
                         if getattr(addr, "family", None) == socket.AF_INET and addr.address and not addr.address.startswith("127."):
                             return addr.address
-            except Exception:
+            except (OSError, ValueError, RuntimeError):
                 pass
         return ""
 

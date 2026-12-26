@@ -1,5 +1,6 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.0-rc1",
+  "schema_version": 1,
   "appearance": {
     "mode": "dark",
     "accent_color": "#5B9BFF",
@@ -89,6 +90,7 @@
     "zoom_enabled": true,
     "zoom_percent": 145,
     "hide_mode": "autohide",
+    "use_liquid_dock": true,
     "theme": "KaliOS-Sonoma",
     "show_pinned_only": false,
     "disable_xfce_panel": true,
@@ -126,6 +128,7 @@
   "control_center": {
     "enabled": true,
     "position": "top-right",
+    "accent_mode": "amber",
     "show_status_pill": true,
     "pill_intellihide": true,
     "pill_top_margin": 6,

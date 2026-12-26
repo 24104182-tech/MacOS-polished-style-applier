@@ -37,7 +37,7 @@ def detect_touchpad() -> TouchpadInfo:
     try:
         import evdev  # type: ignore  # noqa: F401
         info.evdev_python_installed = True
-    except Exception:
+    except ImportError:
         info.evdev_python_installed = False
 
     dev_file = Path("/proc/bus/input/devices")
@@ -72,7 +72,7 @@ def detect_touchpad() -> TouchpadInfo:
 
 
 class EvdevThreeFingerDetector:
-    """Optional unprivileged evdev 3-finger swipe detector (requires input group + python3-evdev)."""
+    """Optional unprivileged evdev 3- and 4-finger swipe detector (requires python3-evdev + input group)."""
 
     def __init__(
         self,
@@ -80,9 +80,11 @@ class EvdevThreeFingerDetector:
         on_swipe: Callable[[str], None],
         threshold_ratio: float = 0.08,
         debounce_ms: int = 420,
+        on_swipe_4: Optional[Callable[[str], None]] = None,
     ) -> None:
         self.event_path = event_path
         self.on_swipe = on_swipe
+        self.on_swipe_4 = on_swipe_4
         self.threshold_ratio = max(0.03, min(0.35, threshold_ratio))
         self.debounce_s = max(0.15, debounce_ms / 1000.0)
         self._running = False
@@ -123,6 +125,7 @@ class EvdevThreeFingerDetector:
         active_slots: dict[int, list[int]] = {}
         start_avg: Optional[tuple[float, float]] = None
         last_avg: Optional[tuple[float, float]] = None
+        gesture_fingers = 0
         fired_in_gesture = False
 
         for ev in dev.read_loop():
@@ -141,9 +144,15 @@ class EvdevThreeFingerDetector:
                 elif ev.code == ecodes.ABS_MT_POSITION_Y and slot in active_slots:
                     active_slots[slot][1] = ev.value
             elif ev.type == ecodes.EV_SYN and ev.code == ecodes.SYN_REPORT:
-                if len(active_slots) == 3:
-                    ax = sum(p[0] for p in active_slots.values()) / 3.0
-                    ay = sum(p[1] for p in active_slots.values()) / 3.0
+                n = len(active_slots)
+                if n in (3, 4) and (n == 3 or self.on_swipe_4 is not None):
+                    if gesture_fingers != n:
+                        # Reset origin whenever finger count transitions (avoids 3->4 misfires).
+                        gesture_fingers = n
+                        start_avg = None
+                        fired_in_gesture = False
+                    ax = sum(p[0] for p in active_slots.values()) / float(n)
+                    ay = sum(p[1] for p in active_slots.values()) / float(n)
                     if start_avg is None:
                         start_avg = (ax, ay)
                         fired_in_gesture = False
@@ -160,8 +169,12 @@ class EvdevThreeFingerDetector:
                         if direction:
                             fired_in_gesture = True
                             self._last_fire = now
-                            self.on_swipe(direction)
-                elif len(active_slots) < 3:
+                            if n == 4 and self.on_swipe_4 is not None:
+                                self.on_swipe_4(direction)
+                            else:
+                                self.on_swipe(direction)
+                elif n < 3:
+                    gesture_fingers = 0
                     start_avg = None
                     last_avg = None
                     fired_in_gesture = False

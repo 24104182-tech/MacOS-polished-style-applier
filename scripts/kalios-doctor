@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""kalios-doctor — Read-only health & diagnostic reporter for KaliOS Sonoma Edition.
+
+Reports version, desktop environment, core daemon status, duplicates, zombies,
+IPC socket health & permissions, config validity, dependencies, runtime log errors,
+and available memory. Never modifies files, restarts services, or prints secrets.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Dict, List
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from core import (  # noqa: E402
+    CONTROL_CENTER_SOCKET_PATH,
+    GESTURE_SOCKET_PATH,
+    IPC_SOCKET_PATH,
+    RUNTIME_DIR,
+    TASK_VIEW_SOCKET_PATH,
+    USER_SETTINGS_PATH,
+)
+from core.config_manager import ConfigManager  # noqa: E402
+from core.dependency_check import check_dependencies  # noqa: E402
+from core.ipc import send_ipc_command  # noqa: E402
+from core.migrations import CURRENT_SCHEMA_VERSION, detect_schema_version  # noqa: E402
+from core.panel_sync import DOCK_IPC_SOCKET_PATH, STATUS_PILL_IPC_SOCKET_PATH  # noqa: E402
+from core.version import get_version_info  # noqa: E402
+
+CORE_PATTERNS = {
+    "picom": "picom --config",
+    "dynamic_island": "dynamic_island.main",
+    "liquid_dock": "dock.liquid_dock",
+    "status_pill": "control_center.status_pill",
+    "cursor_scaler": "cursor_scaler.shake_cursor",
+    "evdev_daemon": "gestures.evdev_daemon",
+}
+
+SECRET_RE = re.compile(r"(password|passwd|secret|api_key|token=)", re.IGNORECASE)
+
+
+def _check_entry(name: str, status: str, detail: str) -> Dict[str, str]:
+    return {"name": name, "status": status, "detail": detail}
+
+
+def run_doctor() -> Dict[str, Any]:
+    checks: List[Dict[str, str]] = []
+    ver = get_version_info()
+    checks.append(_check_entry("version", "PASS", f"{ver.version} ({ver.git_branch or 'release'}@{ver.git_commit or 'pkg'})"))
+
+    desk = os.environ.get("XDG_CURRENT_DESKTOP", "unknown")
+    sess = os.environ.get("XDG_SESSION_TYPE", "unknown")
+    checks.append(_check_entry("desktop", "PASS" if "XFCE" in desk.upper() else "WARNING", f"{desk} / {sess}"))
+
+    # Process, duplicate, and zombie scan.
+    ps_out = subprocess.check_output(["ps", "-eo", "pid,stat,rss,args", "--no-headers"], text=True)
+    counts = {k: 0 for k in CORE_PATTERNS}
+    zombies = 0
+    total_kb = 0
+    for line in ps_out.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) < 4:
+            continue
+        _pid, st, rss, args = parts
+        if st.startswith("Z"):
+            zombies += 1
+        for cname, pat in CORE_PATTERNS.items():
+            if pat in args and "kalios-doctor" not in args:
+                counts[cname] += 1
+                total_kb += int(rss)
+    for cname, cnt in counts.items():
+        if cnt == 1:
+            checks.append(_check_entry(f"proc:{cname}", "PASS", "1 running"))
+        elif cnt == 0:
+            checks.append(_check_entry(f"proc:{cname}", "WARNING", "not running"))
+        else:
+            checks.append(_check_entry(f"proc:{cname}", "FAIL", f"{cnt} duplicate instances"))
+    checks.append(_check_entry("zombies", "PASS" if zombies == 0 else "WARNING", f"{zombies} zombie(s)"))
+    checks.append(_check_entry("core_rss", "PASS", f"{total_kb / 1024:.1f} MB across running core daemons"))
+
+    # Active IPC sockets & permissions.
+    for name, sp in (
+        ("dynamic_island", IPC_SOCKET_PATH),
+        ("liquid_dock", DOCK_IPC_SOCKET_PATH),
+        ("status_pill", STATUS_PILL_IPC_SOCKET_PATH),
+        ("evdev_daemon", GESTURE_SOCKET_PATH),
+        ("control_center", CONTROL_CENTER_SOCKET_PATH),
+        ("task_view", TASK_VIEW_SOCKET_PATH),
+    ):
+        if not sp.exists():
+            status = "PASS" if name in ("control_center", "task_view") else "WARNING"
+            checks.append(_check_entry(f"ipc:{name}", status, "idle (not running)"))
+            continue
+        mode = stat.S_IMODE(sp.stat().st_mode)
+        if mode != 0o600:
+            checks.append(_check_entry(f"ipc:{name}", "FAIL", f"insecure mode {oct(mode)} (expected 0o600)"))
+            continue
+        resp = send_ipc_command(sp, {"action": "status"}, timeout=0.3)
+        if resp and resp.get("ok"):
+            checks.append(_check_entry(f"ipc:{name}", "PASS", "healthy (0600)"))
+        else:
+            checks.append(_check_entry(f"ipc:{name}", "FAIL", "socket exists but unresponsive"))
+
+    # Configuration validity & schema version.
+    cfg_path = USER_SETTINGS_PATH
+    if cfg_path.is_file():
+        cm = ConfigManager(cfg_path)
+        try:
+            raw_json = json.loads(cfg_path.read_text(encoding="utf-8"))
+            sver = detect_schema_version(raw_json) if isinstance(raw_json, dict) else 0
+        except (OSError, json.JSONDecodeError):
+            sver = 0
+        if cm.warnings:
+            checks.append(_check_entry("config", "WARNING", f"{len(cm.warnings)} warning(s), schema v{sver}"))
+        else:
+            note = f"valid (schema v{sver})"
+            if sver < CURRENT_SCHEMA_VERSION:
+                checks.append(_check_entry("config", "WARNING", f"{note}; migration to v{CURRENT_SCHEMA_VERSION} available"))
+            else:
+                checks.append(_check_entry("config", "PASS", note))
+        mode = stat.S_IMODE(cfg_path.stat().st_mode)
+        checks.append(_check_entry("config_perms", "PASS" if mode == 0o600 else "WARNING", f"mode {oct(mode)}"))
+    else:
+        checks.append(_check_entry("config", "WARNING", f"user config absent at {cfg_path} (defaults used)"))
+
+    # Memory availability.
+    try:
+        meminfo = Path("/proc/meminfo").read_text(encoding="utf-8")
+        m_avail = re.search(r"MemAvailable:\s+(\d+)\s+kB", meminfo)
+        avail_mb = int(m_avail.group(1)) / 1024 if m_avail else 0.0
+        checks.append(_check_entry("memory", "PASS" if avail_mb >= 512 else "WARNING", f"{avail_mb:.0f} MB available"))
+    except OSError:
+        checks.append(_check_entry("memory", "WARNING", "unable to read /proc/meminfo"))
+
+    # Runtime log scan (counts only; never prints sensitive lines).
+    if RUNTIME_DIR.is_dir():
+        err_count = 0
+        for logf in sorted(RUNTIME_DIR.glob("*.log")):
+            try:
+                for raw in logf.read_text(encoding="utf-8", errors="ignore").splitlines()[-200:]:
+                    if SECRET_RE.search(raw):
+                        continue
+                    if any(tok in raw for tok in ("[ERROR]", "[CRITICAL]", "Traceback (most recent call last)")):
+                        err_count += 1
+            except OSError:
+                continue
+        checks.append(_check_entry("runtime_logs", "PASS" if err_count == 0 else "WARNING", f"{err_count} recent error/traceback marker(s)"))
+
+    # Required dependency summary.
+    deps = check_dependencies()
+    dep_fails = [d.name for d in deps if d.status == "FAIL"]
+    dep_warns = [d.name for d in deps if d.status == "WARNING"]
+    checks.append(
+        _check_entry(
+            "dependencies",
+            "FAIL" if dep_fails else ("WARNING" if dep_warns else "PASS"),
+            f"required fails={len(dep_fails)}, optional missing={len(dep_warns)}",
+        )
+    )
+
+    summary = {
+        "PASS": sum(1 for c in checks if c["status"] == "PASS"),
+        "WARNING": sum(1 for c in checks if c["status"] == "WARNING"),
+        "FAIL": sum(1 for c in checks if c["status"] == "FAIL"),
+    }
+    return {"version": ver.version, "summary": summary, "ok": summary["FAIL"] == 0, "checks": checks}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="KaliOS Sonoma read-only diagnostic tool (kalios-doctor)")
+    parser.add_argument("--version", action="store_true", help="Print KaliOS version and exit")
+    parser.add_argument("--json", action="store_true", help="Output structured JSON report")
+    args = parser.parse_args()
+
+    if args.version:
+        info = get_version_info()
+        print(f"kalios-doctor {info.version}")
+        return 0
+
+    report = run_doctor()
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"=== kalios-doctor ({report['version']}) — Read-Only Health Check ===")
+        for c in report["checks"]:
+            print(f"[{c['status']:<7}] {c['name']:<22} {c['detail']}")
+        s = report["summary"]
+        print(f"\nSummary: {s['PASS']} PASS, {s['WARNING']} WARNING, {s['FAIL']} FAIL")
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

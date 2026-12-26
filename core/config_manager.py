@@ -63,6 +63,7 @@ CONSTRAINTS: Dict[Tuple[str, str], Tuple[str, Any]] = {
     ("dock", "icon_size"): ("int", (24, 128)),
     ("dock", "zoom_percent"): ("int", (100, 250)),
     ("dock", "hide_mode"): ("enum", ("none", "intelligent", "autohide", "window-dodge")),
+    ("dock", "use_liquid_dock"): ("bool", None),
     ("cursor", "dynamic_scale_enabled"): ("bool", None),
     ("cursor", "motion_threshold_px"): ("int", (80, 1200)),
     ("cursor", "max_scale"): ("float", (1.4, 4.5)),
@@ -78,6 +79,7 @@ CONSTRAINTS: Dict[Tuple[str, str], Tuple[str, Any]] = {
     ("task_view", "animation_speed"): ("float", (0.25, 3.0)),
     ("control_center", "enabled"): ("bool", None),
     ("control_center", "position"): ("enum", ("top-right", "bottom-right")),
+    ("control_center", "accent_mode"): ("enum", ("amber", "wallpaper")),
     ("control_center", "show_status_pill"): ("bool", None),
     ("control_center", "pill_intellihide"): ("bool", None),
     ("control_center", "pill_top_margin"): ("int", (0, 60)),
@@ -88,7 +90,7 @@ CONSTRAINTS: Dict[Tuple[str, str], Tuple[str, Any]] = {
     ("control_center", "opacity"): ("float", (0.35, 1.0)),
     ("control_center", "blur_intensity"): ("int", (0, 20)),
     ("system", "overlay_idle_exit_s"): ("int", (0, 3600)),
-    ("system", "log_level"): ("enum", ("DEBUG", "INFO", "WARNING", "ERROR")),
+    ("system", "log_level"): ("enum", ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")),
 }
 
 

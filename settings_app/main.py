@@ -12,7 +12,7 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, Gtk
+from gi.repository import Gdk, GLib, Gtk
 
 from compositor.compatibility import (
     GENERATED_PICOM_CONF,
@@ -26,6 +26,8 @@ from compositor.compatibility import (
 from core import PROJECT_ROOT
 from core.autostart_manager import disable_autostart, enable_autostart, is_autostart_enabled
 from core.config_manager import ConfigManager
+from core.ipc import broadcast_settings_reload, detect_restart_required_changes
+from core.logging_config import configure_logging
 from core.panel_sync import DOCK_IPC_SOCKET_PATH, send_socket_cmd
 from core.process_manager import send_ipc, spawn_detached
 from core.system_detector import detect_system
@@ -452,39 +454,58 @@ class KaliOSSettingsWindow(Gtk.Window):
         return False
 
     def _on_save_apply(self, *_args) -> None:
+        import copy
         import shutil
+        import threading
+
+        before = copy.deepcopy(self.cfg.data)
         for (section, key), getter in self._widgets.items():
             try:
                 self.cfg.set(section, key, getter(), autosave=False)
-            except Exception as exc:
+            except (TypeError, ValueError, AttributeError) as exc:
                 logger.warning("Failed reading %s.%s: %s", section, key, exc)
         if self.cfg.save():
-            rep = detect_system()
-            caps = detect_picom_capabilities(is_vm_or_sw=rep.is_vm_or_sw_gpu)
-            gen_conf = generate_picom_config(self.cfg.data, caps, output_path=GENERATED_PICOM_CONF)
-            try:
-                USER_PICOM_CONF.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(gen_conf, USER_PICOM_CONF)
-            except OSError:
-                pass
-            ok_p, msg_p = restart_picom(
-                gen_conf,
-                restore_xfwm_on_fail=bool(self.cfg.get("system", "restore_xfwm_compositor_on_fail", True)),
-            )
-            apply_appearance(self.cfg.data, create_backup=True)
-            if not self.cfg.get("dock", "use_liquid_dock", True):
-                apply_plank_settings(self.cfg.data)
-            send_ipc({"action": "reload"})
-            send_socket_cmd(DOCK_IPC_SOCKET_PATH, {"action": "reload"})
+            restart_keys = detect_restart_required_changes(before, self.cfg.data)
+            effects_changed = any(k.startswith("effects.") for k in restart_keys)
             prof = self.cfg.get("effects", "profile", "balanced")
-            self._status_lbl.set_text(f"Applied {prof} · {'Picom restarted' if ok_p else msg_p}")
+            self._status_lbl.set_text("Applying settings live…")
+
+            def _apply_bg() -> None:
+                picom_note = ""
+                if effects_changed:
+                    rep = detect_system()
+                    caps = detect_picom_capabilities(is_vm_or_sw=rep.is_vm_or_sw_gpu)
+                    gen_conf = generate_picom_config(self.cfg.data, caps, output_path=GENERATED_PICOM_CONF)
+                    try:
+                        USER_PICOM_CONF.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(gen_conf, USER_PICOM_CONF)
+                    except OSError as exc:
+                        logger.warning("Failed copying picom config: %s", exc)
+                    ok_p, msg_p = restart_picom(
+                        gen_conf,
+                        restore_xfwm_on_fail=bool(self.cfg.get("system", "restore_xfwm_compositor_on_fail", True)),
+                    )
+                    picom_note = f" · {'Picom restarted' if ok_p else msg_p}"
+                apply_appearance(self.cfg.data, create_backup=True)
+                if not self.cfg.get("dock", "use_liquid_dock", True):
+                    apply_plank_settings(self.cfg.data)
+                reloads = broadcast_settings_reload(force=True)
+                reloaded_n = sum(1 for v in reloads.values() if v.get("status") == "reloaded")
+                msg = f"Applied {prof} · {reloaded_n} reloaded live{picom_note}"
+                non_effects_restart = [k for k in restart_keys if not k.startswith("effects.")]
+                if non_effects_restart:
+                    msg += f" · Restart needed: {', '.join(non_effects_restart)}"
+                GLib.idle_add(self._status_lbl.set_text, msg)
+
+            threading.Thread(target=_apply_bg, daemon=True, name="settings-apply").start()
         else:
             self._status_lbl.set_text("Save failed")
 
     def _on_reset_defaults(self, *_args) -> None:
         self.cfg.reset_to_defaults()
-        send_ipc({"action": "reload"})
-        self._status_lbl.set_text("Defaults restored — reopen window to refresh controls")
+        reloads = broadcast_settings_reload(force=True)
+        reloaded_n = sum(1 for v in reloads.values() if v.get("status") == "reloaded")
+        self._status_lbl.set_text(f"Defaults restored ({reloaded_n} reloaded live) — reopen window to refresh controls")
 
     def _run_script(self, name: str, msg: str) -> None:
         script = PROJECT_ROOT / "scripts" / name
@@ -495,6 +516,7 @@ class KaliOSSettingsWindow(Gtk.Window):
 
 def main() -> int:
     cfg = ConfigManager()
+    configure_logging("settings", cfg.get("system", "log_level", "INFO"))
     win = KaliOSSettingsWindow(cfg)
     win.connect("destroy", Gtk.main_quit)
     win.show_all()

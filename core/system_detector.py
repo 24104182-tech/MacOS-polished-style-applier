@@ -256,7 +256,7 @@ def detect_python_modules() -> Dict[str, bool]:
         try:
             __import__(mod)
             result[mod] = True
-        except Exception:
+        except ImportError:
             result[mod] = False
     return result
 

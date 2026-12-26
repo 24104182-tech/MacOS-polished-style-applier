@@ -26,11 +26,13 @@ from gi.repository import Gdk, GLib, Gtk
 try:
     gi.require_version("Wnck", "3.0")
     from gi.repository import Wnck  # type: ignore
-except Exception:
+except (ImportError, ValueError):
     Wnck = None
 
 from core import CONTROL_CENTER_SOCKET_PATH, PROJECT_ROOT, RUNTIME_DIR
 from core.config_manager import ConfigManager
+from core.ipc import UnixIPCServer
+from core.logging_config import configure_logging
 from core.panel_sync import broadcast_panel_visibility, send_socket_cmd
 from core.process_manager import is_running, remove_pid, spawn_detached, write_pid
 from dynamic_island.audio_monitor import AudioMonitor, AudioStats
@@ -114,6 +116,9 @@ class TopRightStatusPill(Gtk.Window):
         self._wnck_screen = None
         self._wnck_active = None
         self._wnck_handlers = []
+        self._ws_hit_rects: list[Tuple[float, float, float, float, int]] = []
+        self._active_ws_idx = 0
+        self._ws_count = 4
 
         self._setup_window()
         self._setup_wnck()
@@ -178,7 +183,7 @@ class TopRightStatusPill(Gtk.Window):
         self.area.queue_draw()
 
     def _pill_width(self) -> int:
-        return 344
+        return 396
 
     def _reposition(self) -> bool:
         display = Gdk.Display.get_default()
@@ -219,16 +224,31 @@ class TopRightStatusPill(Gtk.Window):
                 return
             self._wnck_screen = screen
             screen.connect("active-window-changed", self._on_active_changed)
-            GLib.timeout_add(500, lambda: (self._eval_tuck(), False)[1])
-        except Exception:
-            pass
+            screen.connect("active-workspace-changed", lambda *_: GLib.idle_add(self._sync_ws_state))
+            screen.connect("workspace-created", lambda *_: GLib.idle_add(self._sync_ws_state))
+            screen.connect("workspace-destroyed", lambda *_: GLib.idle_add(self._sync_ws_state))
+            GLib.timeout_add(500, lambda: (self._sync_ws_state(), self._eval_tuck(), False)[2])
+        except (AttributeError, TypeError, GLib.Error) as exc:
+            logger.debug("Wnck unavailable in status pill: %s", exc)
+
+    def _sync_ws_state(self) -> bool:
+        if self._wnck_screen is None:
+            return False
+        try:
+            self._ws_count = max(1, min(6, self._wnck_screen.get_workspace_count()))
+            active = self._wnck_screen.get_active_workspace()
+            self._active_ws_idx = active.get_number() if active is not None else 0
+            self.area.queue_draw()
+        except (AttributeError, TypeError, ValueError) as exc:
+            logger.debug("Workspace state sync failed: %s", exc)
+        return False
 
     def _on_active_changed(self, screen, _prev) -> None:
         if self._wnck_active is not None:
             for hid in self._wnck_handlers:
                 try:
                     self._wnck_active.disconnect(hid)
-                except Exception:
+                except (TypeError, AttributeError):
                     pass
         self._wnck_handlers.clear()
         self._wnck_active = screen.get_active_window()
@@ -240,8 +260,8 @@ class TopRightStatusPill(Gtk.Window):
                 self._wnck_handlers.append(
                     self._wnck_active.connect("geometry-changed", lambda *_: GLib.idle_add(self._eval_tuck))
                 )
-            except Exception:
-                pass
+            except (TypeError, AttributeError) as exc:
+                logger.debug("Wnck signal bind failed: %s", exc)
         self._eval_tuck()
 
     def _pointer_inside_pill(self) -> bool:
@@ -259,7 +279,7 @@ class TopRightStatusPill(Gtk.Window):
             if self._tucked:
                 return (wx + ww - 84) <= px <= (wx + ww) and wy <= py <= (wy + 12)
             return (wx - 4) <= px <= (wx + ww + 4) and wy <= py <= (wy + wh + 6)
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             return False
 
     def _cancel_hide_timer(self) -> None:
@@ -325,7 +345,7 @@ class TopRightStatusPill(Gtk.Window):
                         pw, _ph = self.get_size()
                         if (wx + ww) > (px + PAD_X) and wy < (py + PAD_Y + PILL_H):
                             tuck = True
-                    except Exception:
+                    except (AttributeError, TypeError, ValueError):
                         pass
         if tuck != self._tucked:
             self._tucked = tuck
@@ -415,6 +435,16 @@ class TopRightStatusPill(Gtk.Window):
             self._popup_menu(ev)
             return True
         if ev.button == 1:
+            for hx, hy, hw, hh, ws_idx in self._ws_hit_rects:
+                if hx <= ev.x <= hx + hw and hy <= ev.y <= hy + hh:
+                    if self._wnck_screen is not None:
+                        try:
+                            ws = self._wnck_screen.get_workspace(ws_idx)
+                            if ws is not None:
+                                ws.activate(int(time.time()))
+                        except (AttributeError, TypeError, GLib.Error) as exc:
+                            logger.debug("Workspace switch failed: %s", exc)
+                    return True
             self._toggle_control_center()
             return True
         return False
@@ -450,8 +480,8 @@ class TopRightStatusPill(Gtk.Window):
         self._last_input_rect = rect
         try:
             gdk_win.input_shape_combine_region(cairo.Region(cairo.RectangleInt(*rect)), 0, 0)
-        except Exception:
-            pass
+        except (AttributeError, TypeError, cairo.Error) as exc:
+            logger.debug("Status pill input mask failed: %s", exc)
 
     def _on_destroy(self, *_args) -> None:
         self._running = False
@@ -543,6 +573,19 @@ class TopRightStatusPill(Gtk.Window):
             be = cr.text_extents(btxt)
             cr.move_to(lx, cy + be.height / 2.0 - 0.5)
             cr.show_text(btxt)
+            lx += be.x_advance + 10.0
+
+        # Compact clickable workspace dots (1..N)
+        self._ws_hit_rects.clear()
+        dot_gap = 10.0
+        for wi in range(self._ws_count):
+            dx = lx + wi * dot_gap + 4.0
+            active = wi == self._active_ws_idx
+            cr.new_sub_path()
+            cr.arc(dx, cy, 3.2 if active else 2.2, 0, 6.283)
+            cr.set_source_rgba(0.96, 0.64, 0.30, 0.98) if active else cr.set_source_rgba(1.0, 1.0, 1.0, 0.34)
+            cr.fill()
+            self._ws_hit_rects.append((dx - 5.0, cy - 10.0, 10.0, 20.0, wi))
 
         # Right side: Power glyph, Control Center toggles glyph, Clock
         rx = px + pw - 13.0
@@ -562,85 +605,44 @@ class TopRightStatusPill(Gtk.Window):
         return True
 
 
-class _PillIPC:
+    def reload_config(self) -> None:
+        self.cfg.load()
+        self._reposition()
+        self._eval_tuck()
+        self.area.queue_draw()
+
+
+class _PillIPC(UnixIPCServer):
     def __init__(self, path: Path, win: TopRightStatusPill) -> None:
-        self.path = path
         self.win = win
-        self._running = True
-        self._sock: socket.socket | None = None
+        super().__init__(path, self._dispatch, max_bytes=1024)
 
-    def start(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        if self.path.exists():
-            try:
-                self.path.unlink()
-            except OSError:
-                pass
-        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._sock.bind(str(self.path))
-        os.chmod(self.path, 0o600)
-        self._sock.listen(4)
-        self._sock.settimeout(0.5)
-        threading.Thread(target=self._serve, daemon=True).start()
-
-    def stop(self) -> None:
-        self._running = False
-        if self._sock:
-            try:
-                self._sock.close()
-            except OSError:
-                pass
-        if self.path.exists():
-            try:
-                self.path.unlink()
-            except OSError:
-                pass
-
-    def _serve(self) -> None:
-        assert self._sock is not None
-        while self._running:
-            try:
-                conn, _ = self._sock.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            with conn:
-                try:
-                    raw = conn.recv(1024).decode("utf-8", errors="ignore").strip()
-                    cmd = json.loads(raw) if raw else {}
-                    act = str(cmd.get("action", "")).lower()
-                    if act == "sync_show":
-                        GLib.idle_add(self.win.sync_show)
-                        resp: Dict[str, Any] = {"ok": True}
-                    elif act == "sync_hide":
-                        GLib.idle_add(self.win.sync_hide)
-                        resp = {"ok": True}
-                    elif act == "reload":
-                        self.win.cfg.load()
-                        GLib.idle_add(self.win._reposition)
-                        GLib.idle_add(self.win.area.queue_draw)
-                        resp = {"ok": True}
-                    elif act == "quit":
-                        GLib.idle_add(Gtk.main_quit)
-                        resp = {"ok": True}
-                    else:
-                        resp = {"ok": False, "error": f"unknown action: {act}"}
-                except Exception as exc:
-                    resp = {"ok": False, "error": str(exc)}
-                try:
-                    conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
-                except OSError:
-                    pass
+    def _dispatch(self, act: str, _cmd: Dict[str, Any]) -> Dict[str, Any]:
+        if act == "sync_show":
+            GLib.idle_add(self.win.sync_show)
+            return {"ok": True}
+        if act == "sync_hide":
+            GLib.idle_add(self.win.sync_hide)
+            return {"ok": True}
+        if act == "reload":
+            GLib.idle_add(self.win.reload_config)
+            return {"ok": True}
+        if act == "status":
+            return {"ok": True, "tucked": bool(self.win._tucked), "ws": self.win._active_ws_idx}
+        if act == "quit":
+            GLib.idle_add(Gtk.main_quit)
+            return {"ok": True}
+        return {"ok": False, "error": f"unknown action: {act}"}
 
 
 def main() -> int:
+    cfg = ConfigManager()
+    configure_logging("status_pill", cfg.get("system", "log_level", "INFO"))
     if not os.environ.get("DISPLAY"):
         return 1
     if is_running("status_pill", exclude_self=True):
         return 0
     write_pid("status_pill")
-    cfg = ConfigManager()
     win = TopRightStatusPill(cfg)
     ipc = _PillIPC(STATUS_PILL_SOCKET_PATH, win)
     ipc.start()

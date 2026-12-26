@@ -12,7 +12,7 @@ try:
     import gi
     gi.require_version("Wnck", "3.0")
     from gi.repository import Wnck  # type: ignore
-except Exception:
+except (ImportError, ValueError):
     Wnck = None
 
 IGNORED_TITLES = (
@@ -71,7 +71,7 @@ def list_windows(workspace_filter: Optional[int] = None) -> List[WindowEntry]:
         cls = w.get_class_group_name() or ""
         try:
             geo = tuple(int(v) for v in w.get_geometry())
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             geo = (0, 0, 0, 0)
         entries.append(
             WindowEntry(

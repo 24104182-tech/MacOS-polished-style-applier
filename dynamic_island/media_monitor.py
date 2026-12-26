@@ -47,7 +47,7 @@ class MediaMonitor:
         try:
             self._bus = dbus.SessionBus()
             return self._bus
-        except Exception:
+        except (dbus.DBusException, OSError):
             return None
 
     def _read_dbus(self) -> Optional[MediaInfo]:
@@ -58,7 +58,7 @@ class MediaMonitor:
             names = [
                 str(n) for n in bus.list_names() if str(n).startswith(self.MPRIS_PREFIX)
             ]
-        except Exception:
+        except (dbus.DBusException, OSError):
             return None
         if not names:
             self._last_bus_name = ""
@@ -95,7 +95,7 @@ class MediaMonitor:
                     return info
                 if best is None or (best.status != "Paused" and status == "Paused"):
                     best = info
-            except Exception:
+            except (dbus.DBusException, KeyError, TypeError, ValueError):
                 continue
 
         if best is not None:
@@ -155,7 +155,7 @@ class MediaMonitor:
                 iface = dbus.Interface(proxy, self.PLAYER_IFACE)
                 getattr(iface, method)()
                 return True
-            except Exception:
+            except (dbus.DBusException, AttributeError, OSError):
                 pass
         if self._has_playerctl:
             try:

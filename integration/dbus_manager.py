@@ -10,7 +10,10 @@ def has_session_bus() -> bool:
         return False
     try:
         import dbus  # type: ignore
+    except ImportError:
+        return False
+    try:
         dbus.SessionBus()
         return True
-    except Exception:
+    except (dbus.DBusException, OSError):
         return False

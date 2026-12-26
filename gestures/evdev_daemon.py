@@ -15,8 +15,10 @@ import threading
 import time
 from pathlib import Path
 
-from core import PROJECT_ROOT
+from core import GESTURE_SOCKET_PATH, PROJECT_ROOT
 from core.config_manager import ConfigManager
+from core.ipc import UnixIPCServer
+from core.logging_config import configure_logging
 from core.process_manager import is_running, remove_pid, write_pid
 from gestures.gesture_config import GestureSettings
 from gestures.gesture_detector import EvdevThreeFingerDetector, detect_touchpad
@@ -42,10 +44,10 @@ def _spawn_action(action: str) -> None:
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    cfg = ConfigManager()
+    configure_logging("evdev_daemon", cfg.get("system", "log_level", "INFO"))
     if is_running("gesture_daemon", exclude_self=True):
         return 0
-    cfg = ConfigManager()
     gs = GestureSettings.from_config(cfg)
     if not gs.enabled:
         return 0
@@ -76,16 +78,57 @@ def main() -> int:
             logger.info("3-finger swipe %s -> %s", direction, act)
             _spawn_action(act)
 
+    def _on_swipe_4(direction: str) -> None:
+        if not cached_enabled:
+            return
+        four_map = {
+            "up": "task-view",
+            "down": "app-expose",
+            "left": "next-desktop",
+            "right": "prev-desktop",
+        }
+        act = four_map.get(direction, "none")
+        if act != "none":
+            logger.info("4-finger swipe %s -> %s", direction, act)
+            _spawn_action(act)
+
     ratio = max(0.04, min(0.22, 0.085 / max(0.4, gs.sensitivity)))
     detector = EvdevThreeFingerDetector(
         event_path=tp.event_path,
         on_swipe=_on_swipe,
+        on_swipe_4=_on_swipe_4,
         threshold_ratio=ratio,
         debounce_ms=gs.debounce_ms,
     )
     if not detector.start():
         remove_pid("gesture_daemon")
         return 1
+
+    def _reload_gestures() -> dict:
+        nonlocal cached_mapping, cached_enabled, last_cfg_read
+        cfg.load()
+        fresh = GestureSettings.from_config(cfg)
+        cached_mapping = fresh.mapping()
+        cached_enabled = fresh.enabled
+        detector.threshold_ratio = max(0.04, min(0.22, 0.085 / max(0.4, fresh.sensitivity)))
+        detector.debounce_ms = fresh.debounce_ms
+        last_cfg_read = time.monotonic()
+        logger.info("Reloaded gesture config live (enabled=%s, debounce=%dms)", fresh.enabled, fresh.debounce_ms)
+        return {"ok": True, "enabled": cached_enabled}
+
+    def _dispatch(action: str, _cmd: dict) -> dict:
+        if action == "reload":
+            return _reload_gestures()
+        if action == "status":
+            return {"ok": True, "enabled": cached_enabled, "device": tp.event_path}
+        if action == "quit":
+            stop_flag["stop"] = True
+            detector.stop()
+            return {"ok": True}
+        return {"ok": False, "error": f"unknown action: {action}"}
+
+    ipc = UnixIPCServer(GESTURE_SOCKET_PATH, _dispatch, max_bytes=1024)
+    ipc.start()
 
     def _handle(_sig, _frame) -> None:
         stop_flag["stop"] = True
@@ -97,6 +140,7 @@ def main() -> int:
         while not stop_flag["stop"]:
             time.sleep(0.5)
     finally:
+        ipc.stop()
         detector.stop()
         remove_pid("gesture_daemon")
     return 0

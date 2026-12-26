@@ -115,6 +115,12 @@ class TestKaliOSCore(unittest.TestCase):
         cmd = resolve_app_launcher_cmd()
         self.assertTrue(isinstance(cmd, list) and len(cmd) >= 1)
 
+    def test_shortcuts_dialog_and_accent_mode(self) -> None:
+        import settings_app.shortcuts_dialog as sd
+        self.assertGreaterEqual(len(sd.SHORTCUT_GROUPS), 3)
+        cm = ConfigManager(Path("/nonexistent/kalios/accent_check.json"))
+        self.assertEqual(cm.get("control_center", "accent_mode"), "amber")
+
     def test_picom_compatibility_and_generation(self) -> None:
         caps = detect_picom_capabilities(is_vm_or_sw=False)
         self.assertTrue(caps.installed)
