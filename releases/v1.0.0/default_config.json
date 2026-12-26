@@ -1,5 +1,6 @@
 {
   "version": "1.0.0",
+  "schema_version": 1,
   "appearance": {
     "mode": "dark",
     "accent_color": "#5B9BFF",
@@ -135,7 +136,7 @@
     "width": 640,
     "bottom_margin": 82,
     "right_margin": 14,
-    "opacity": 0.80,
+    "opacity": 0.8,
     "blur_intensity": 8,
     "show_wifi": true,
     "show_bluetooth": true,
