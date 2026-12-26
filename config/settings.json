@@ -1,5 +1,6 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.0-rc1",
+  "schema_version": 1,
   "appearance": {
     "mode": "dark",
     "accent_color": "#5B9BFF",
