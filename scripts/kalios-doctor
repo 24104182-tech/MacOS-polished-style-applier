@@ -114,7 +114,11 @@ def run_doctor() -> Dict[str, Any]:
     cfg_path = USER_SETTINGS_PATH
     if cfg_path.is_file():
         cm = ConfigManager(cfg_path)
-        sver = detect_schema_version(cm.data)
+        try:
+            raw_json = json.loads(cfg_path.read_text(encoding="utf-8"))
+            sver = detect_schema_version(raw_json) if isinstance(raw_json, dict) else 0
+        except (OSError, json.JSONDecodeError):
+            sver = 0
         if cm.warnings:
             checks.append(_check_entry("config", "WARNING", f"{len(cm.warnings)} warning(s), schema v{sver}"))
         else:
